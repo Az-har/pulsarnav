@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.3.21] - 2026-11-29
+
+### Fixed
+- **Accurate Heading / Direction Tracking (`TftNavigationMapEngine`)**:
+  - Suppressed noisy `NETWORK_PROVIDER` cell-tower fixes while `GPS_PROVIDER` is active (< 8s) and filtered low-accuracy spikes, eliminating bogus diagonal course jumps and speed dropouts (`0 km/h`) on highways.
+  - Lowered `GPS_PROVIDER` interval to `400 ms` with `0 m` distance threshold for immediate straight-line course tracking.
+  - Added displacement-based speed & `>= 8 m` anchor course derivation (`resolveNavigationHeading`), instant first-move heading snap, true due-North (`0°`) preservation vs broken-HAL `0°` override, and single-snapshot cursor rotation consistency.
+- **High-Speed (> 80 km/h) TFT Streaming Lag Eliminated**:
+  - Fixed a non-atomic length/buffer race condition (`PendingUdpFrame` in `TftWifiMirrorManager`) that could corrupt frame CRC32 checksums and trigger dropped frames under high-cadence tile updates; raised `TftUdpSenderThread` and `TftHeadlessRenderThread` scheduling priority.
+  - Switched `TftCockpitDisplayController` to a 20 FPS fixed-period redraw loop (`48 ms` accounting for encode latency), coalesced duplicate tile-load invalidations, and used `TftNavigationMapEngine` background GPS speed so screen-off high-speed riding never throttles down to 600 ms keepalive intervals.
+  - Tightened rotated tile viewport bounds (`computeRotatedWorldBounds`), expanded `OsmTileCache` RAM capacity (`48 -> 96` tiles, `4` fetch threads), added directional look-ahead highway tile prefetching (+250 m / +550 m), culled off-screen route polyline vertices, and extended smooth dead-reckoning interpolation up to `1.8 s`.
+
+---
+
 ## [1.3.20] - 2026-11-28
 
 ### Fixed

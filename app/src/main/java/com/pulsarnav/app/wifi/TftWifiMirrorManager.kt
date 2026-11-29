@@ -128,9 +128,14 @@ class TftWifiMirrorManager private constructor(private val context: Context) {
     private var mirrorWakeLock: PowerManager.WakeLock? = null
     private var mirrorWifiLock: WifiManager.WifiLock? = null
 
+    private data class PendingUdpFrame(val bytes: ByteArray, val quality: Int)
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val udpDispatcherExecutor = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "TftUdpSenderThread").apply { isDaemon = true }
+        Thread(r, "TftUdpSenderThread").apply {
+            isDaemon = true
+            priority = Thread.MAX_PRIORITY
+        }
     }
 
     private val _mirrorState = MutableStateFlow(TftMirrorState())
@@ -139,7 +144,7 @@ class TftWifiMirrorManager private constructor(private val context: Context) {
     private val isActiveSession = AtomicBoolean(false)
     private val clusterStreamingEnabled = AtomicBoolean(false)
     private val tcpWriteLock = Any()
-    private val pendingJpegRef = AtomicReference<ByteArray?>(null)
+    private val pendingJpegRef = AtomicReference<PendingUdpFrame?>(null)
     private val udpWakeLock = Object()
 
     @Volatile
@@ -165,10 +170,6 @@ class TftWifiMirrorManager private constructor(private val context: Context) {
     private var fpsWindowStartMs = 0L
     private var fpsWindowFrames = 0
     private val framesSentCounter = java.util.concurrent.atomic.AtomicLong(0L)
-    @Volatile
-    private var latestEncodedQuality = TftWifiProtocol.UDP_DEFAULT_JPEG_QUALITY
-    @Volatile
-    private var latestEncodedBytes = 0
 
     private val navV2Controller = TftNavV2Controller(context)
 
@@ -772,8 +773,8 @@ class TftWifiMirrorManager private constructor(private val context: Context) {
                     val reusablePacket = DatagramPacket(ByteArray(0), 0, targetAddr, TftWifiProtocol.UDP_PORT)
 
                     while (isActiveSession.get() && !Thread.currentThread().isInterrupted) {
-                        val jpeg = pendingJpegRef.getAndSet(null)
-                        if (jpeg == null || !clusterStreamingEnabled.get()) {
+                        val frame = pendingJpegRef.getAndSet(null)
+                        if (frame == null || !clusterStreamingEnabled.get()) {
                             synchronized(udpWakeLock) {
                                 if (pendingJpegRef.get() == null && isActiveSession.get()) {
                                     udpWakeLock.wait(200L)
@@ -782,7 +783,7 @@ class TftWifiMirrorManager private constructor(private val context: Context) {
                             continue
                         }
 
-                        val chunks = TftUdpFrameEncoder.encodeJpegFrameChunks(jpeg, cipher, latestEncodedBytes)
+                        val chunks = TftUdpFrameEncoder.encodeJpegFrameChunks(frame.bytes, cipher, frame.bytes.size)
                         if (chunks.isEmpty()) continue
 
                         for (i in chunks.indices) {
@@ -800,7 +801,7 @@ class TftWifiMirrorManager private constructor(private val context: Context) {
                             }
                         }
 
-                        recordSentFrameStats()
+                        recordSentFrameStats(frame.quality, frame.bytes.size)
                     }
                 } catch (_: InterruptedException) {
                     break
@@ -833,6 +834,7 @@ class TftWifiMirrorManager private constructor(private val context: Context) {
     val latestDebugFrame: StateFlow<TftDebugFrame?> = _latestDebugFrame
 
     private fun onDisplayFrameEncoded(jpeg: ByteArray, quality: Int, bytes: Int) {
+        if (bytes <= 0 || bytes > jpeg.size) return
         val liveSession = isActiveSession.get()
         if (liveSession && isLocalPreviewActive.compareAndSet(true, false)) {
             _isLocalPreviewActiveFlow.value = false
@@ -840,12 +842,12 @@ class TftWifiMirrorManager private constructor(private val context: Context) {
         val localPreview = isLocalPreviewActive.get()
         if (!liveSession && !localPreview) return
 
-        latestEncodedQuality = quality
-        latestEncodedBytes = bytes
+        val needDebugCopy = localPreview || _latestDebugFrame.subscriptionCount.value > 0
+        val exactBytes = if (jpeg.size == bytes) jpeg.copyOf() else jpeg.copyOf(bytes)
 
-        if (localPreview || _latestDebugFrame.subscriptionCount.value > 0) {
+        if (needDebugCopy) {
             _latestDebugFrame.value = TftDebugFrame(
-                jpegBytes = if (jpeg.size == bytes) jpeg else jpeg.copyOf(bytes),
+                jpegBytes = exactBytes,
                 width = TftWifiProtocol.TFT_WIDTH,
                 height = TftWifiProtocol.TFT_HEIGHT,
                 quality = quality,
@@ -857,14 +859,14 @@ class TftWifiMirrorManager private constructor(private val context: Context) {
         }
 
         if (liveSession) {
-            pendingJpegRef.set(jpeg)
+            pendingJpegRef.set(PendingUdpFrame(exactBytes, quality))
             synchronized(udpWakeLock) {
                 udpWakeLock.notifyAll()
             }
         }
     }
 
-    private fun recordSentFrameStats() {
+    private fun recordSentFrameStats(quality: Int, byteSize: Int) {
         val now = SystemClock.elapsedRealtime()
         fpsWindowFrames++
         val elapsed = now - fpsWindowStartMs
@@ -872,16 +874,14 @@ class TftWifiMirrorManager private constructor(private val context: Context) {
         val newTotal = framesSentCounter.incrementAndGet()
         if (elapsed >= 1000L || newTotal == 1L || current.status != TftMirrorStatus.STREAMING) {
             val fps = if (elapsed > 0L) (fpsWindowFrames * 1000f) / elapsed.toFloat() else 0f
-            val q = latestEncodedQuality
-            val b = latestEncodedBytes
             fpsWindowStartMs = now
             fpsWindowFrames = 0
             _mirrorState.value = current.copy(
                 status = TftMirrorStatus.STREAMING,
                 fps = fps,
                 framesSent = newTotal,
-                jpegQuality = q,
-                lastFrameBytes = b
+                jpegQuality = quality,
+                lastFrameBytes = byteSize
             )
             if (elapsed >= 1000L) {
                 com.pulsarnav.app.debug.DebugLogRepository.logRateLimited(
@@ -893,9 +893,9 @@ class TftWifiMirrorManager private constructor(private val context: Context) {
                         java.util.Locale.US,
                         "Streaming %.1f fps • %dB / %dB • Q=%d",
                         fps,
-                        b,
+                        byteSize,
                         TftWifiProtocol.UDP_MAX_JPEG_BYTES,
-                        q
+                        quality
                     ),
                     detail = "totalFrames=$newTotal"
                 )

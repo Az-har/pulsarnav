@@ -413,4 +413,148 @@ class TftNavigationMapEngineTest {
         )
         assertTrue(snapOffRoute.isRerouteNeeded)
     }
+
+    @Test
+    fun resolveNavigationHeading_snapsImmediatelyAndHandlesZeroHalQuirk() {
+        // 1. Departing straight West (270 deg) from parked (prevHasMoved=false) must snap immediately to ~270, not drag through NE
+        val departWest = TftMapMathAndParser.resolveNavigationHeading(
+            lat = 13.1000,
+            lng = 80.1600,
+            timestampMs = 5_000L,
+            hasGpsFix = true,
+            prevLat = 13.1000,
+            prevLng = 80.1602,
+            prevTimestampMs = 4_000L,
+            prevBearingDeg = 0f,
+            prevHasMoved = false,
+            hasReportedSpeed = true,
+            reportedSpeedMps = 22f, // ~79 km/h
+            hasReportedBearing = true,
+            reportedBearingDeg = 270f,
+            anchorLat = 13.1000,
+            anchorLng = 80.1602,
+            anchorTimestampMs = 4_000L
+        )
+        assertTrue(departWest.isMoving)
+        assertTrue(departWest.hasValidHeading)
+        assertEquals(270f, departWest.bearingDeg, 0.5f)
+
+        // 2. Missing reported speed & bearing on straight 25m South run must still derive course (~180 deg)
+        val southNoSpeedOrBearing = TftMapMathAndParser.resolveNavigationHeading(
+            lat = 13.09975, // ~27.8m south
+            lng = 80.1600,
+            timestampMs = 6_000L,
+            hasGpsFix = true,
+            prevLat = 13.1000,
+            prevLng = 80.1600,
+            prevTimestampMs = 5_000L,
+            prevBearingDeg = 0f,
+            prevHasMoved = false,
+            hasReportedSpeed = false,
+            reportedSpeedMps = 0f,
+            hasReportedBearing = false,
+            reportedBearingDeg = 0f,
+            anchorLat = 13.1000,
+            anchorLng = 80.1600,
+            anchorTimestampMs = 5_000L
+        )
+        assertTrue(southNoSpeedOrBearing.isMoving)
+        assertTrue(southNoSpeedOrBearing.speedKmh > 80f)
+        assertEquals(180f, southNoSpeedOrBearing.bearingDeg, 2f)
+
+        // 3. Quirky HAL reporting bearing=0f while riding East >= 8m falls back to true geometric East (~90 deg)
+        val eastZeroBearingHal = TftMapMathAndParser.resolveNavigationHeading(
+            lat = 13.1000,
+            lng = 80.16025, // ~27m east
+            timestampMs = 7_000L,
+            hasGpsFix = true,
+            prevLat = 13.1000,
+            prevLng = 80.1600,
+            prevTimestampMs = 6_000L,
+            prevBearingDeg = 0f,
+            prevHasMoved = false,
+            hasReportedSpeed = true,
+            reportedSpeedMps = 25f,
+            hasReportedBearing = true,
+            reportedBearingDeg = 0f,
+            anchorLat = 13.1000,
+            anchorLng = 80.1600,
+            anchorTimestampMs = 6_000L
+        )
+        assertEquals(90f, eastZeroBearingHal.bearingDeg, 2f)
+
+        // 4. Genuine due-North ride reporting bearing=0f preserves 0f
+        val trueNorth = TftMapMathAndParser.resolveNavigationHeading(
+            lat = 13.10025, // ~27.8m north
+            lng = 80.1600,
+            timestampMs = 8_000L,
+            hasGpsFix = true,
+            prevLat = 13.1000,
+            prevLng = 80.1600,
+            prevTimestampMs = 7_000L,
+            prevBearingDeg = 0f,
+            prevHasMoved = true,
+            hasReportedSpeed = true,
+            reportedSpeedMps = 25f,
+            hasReportedBearing = true,
+            reportedBearingDeg = 0f,
+            anchorLat = 13.1000,
+            anchorLng = 80.1600,
+            anchorTimestampMs = 7_000L
+        )
+        assertEquals(0f, trueNorth.bearingDeg, 2f)
+    }
+
+    @Test
+    fun shouldAcceptLocationFix_suppressesNetworkWhileGpsFresh() {
+        // Fresh GPS 2s ago -> reject noisy Network cell-tower fix
+        assertFalse(
+            TftMapMathAndParser.shouldAcceptLocationFix(
+                provider = "network",
+                accuracyMeters = 35f,
+                hasAccuracy = true,
+                timestampMs = 12_000L,
+                lastGpsProviderTimestampMs = 10_000L,
+                hasExistingFix = true
+            )
+        )
+        // Accept Network fallback if GPS timed out > 8s
+        assertTrue(
+            TftMapMathAndParser.shouldAcceptLocationFix(
+                provider = "network",
+                accuracyMeters = 35f,
+                hasAccuracy = true,
+                timestampMs = 19_000L,
+                lastGpsProviderTimestampMs = 10_000L,
+                hasExistingFix = true
+            )
+        )
+        // Reject wildly inaccurate GPS spike when recent GPS exists
+        assertFalse(
+            TftMapMathAndParser.shouldAcceptLocationFix(
+                provider = "gps",
+                accuracyMeters = 90f,
+                hasAccuracy = true,
+                timestampMs = 11_000L,
+                lastGpsProviderTimestampMs = 10_000L,
+                hasExistingFix = true
+            )
+        )
+    }
+
+    @Test
+    fun computeRotatedWorldBounds_coversTightViewport() {
+        val unrotated = TftMapMathAndParser.computeRotatedWorldBounds(800f, 480f, 530f, 175f, 0f, padPx = 0f)
+        assertEquals(-530.0, unrotated.minXOffset, 0.01)
+        assertEquals(270.0, unrotated.maxXOffset, 0.01)
+        assertEquals(-175.0, unrotated.minYOffset, 0.01)
+        assertEquals(305.0, unrotated.maxYOffset, 0.01)
+
+        // Rotated 90 deg East: screen Top (-175) maps to East (+175), screen Bottom (+305) maps to West (-305)
+        val rot90 = TftMapMathAndParser.computeRotatedWorldBounds(800f, 480f, 530f, 175f, 90f, padPx = 0f)
+        assertEquals(-305.0, rot90.minXOffset, 0.1)
+        assertEquals(175.0, rot90.maxXOffset, 0.1)
+        assertEquals(-530.0, rot90.minYOffset, 0.1)
+        assertEquals(270.0, rot90.maxYOffset, 0.1)
+    }
 }
