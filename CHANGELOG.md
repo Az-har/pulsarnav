@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.3.22] - 2026-11-29
+
+### Upgraded & Hardened
+- **Screen-Off Ride Tracking (`RideTracker.kt`)**:
+  - Migrated `LocationManager` registration onto a dedicated background `HandlerThread("RideTrackerGpsThread")` cleanly torn down on disconnect, preventing main-looper freezes when locked in a pocket and preventing background `Looper.prepare()` crashes.
+  - Added accuracy (`<= 65 m`) and teleport-spike (`<= 65 m/s`) filtering so single-fix GPS glitches cannot inflate distance or top speed, plus thread-safe `stateLock` synchronization on trip persistence and imports.
+- **Cellular SoftAP Coalescing & Socket Hygiene (`CellularNetworkHttp.kt`)**:
+  - Coalesced concurrent tile/route cellular PDN lookups onto a single shared `CountDownLatch` (`inFlightCellLatch`), preventing parallel `ConnectivityManager.requestNetwork(...)` request storms when loading multiple tiles simultaneously.
+  - Drained and closed `HttpURLConnection.errorStream` cleanly on non-2xx responses.
+- **Android 13/14+ Modernization & Compiler Hygiene**:
+  - Upgraded `ParkingManager.kt` reverse geocoding to non-blocking `Geocoder.GeocodeListener` (`suspendCancellableCoroutine` with 4 s timeout) on Android 13+, protected with `SupervisorJob()`.
+  - Removed deprecated `TIMES_CONTACTED` phonebook sort column on Android Q+ (`ClusterPhonebookManager.kt`), cleaned `GoogleMapsNotificationListener.kt` extras handling, fixed shadowed identifier in `GoogleMapsNotificationParser.kt`, and cleanly scoped compat annotations in `CallManager.kt`.
+
+---
+
 ## [1.3.21] - 2026-11-29
 
 ### Fixed

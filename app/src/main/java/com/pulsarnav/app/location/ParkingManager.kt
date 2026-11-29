@@ -6,20 +6,26 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
+import android.location.Address
 import android.location.Geocoder
 import android.location.Location
 import android.location.LocationManager
 import android.net.Uri
+import android.os.Build
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import com.pulsarnav.app.data.AppSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
+import kotlin.coroutines.resume
 
 internal object ParkingFixValidator {
     const val MAX_FIX_AGE_MS = 5 * 60 * 1000L
@@ -55,7 +61,7 @@ class ParkingManager private constructor(private val context: Context) {
 
     private val prefs: SharedPreferences =
         context.getSharedPreferences("pulsarnav_parking", Context.MODE_PRIVATE)
-    private val scope = CoroutineScope(Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     companion object {
         private const val KEY_LAT = "park_lat"
@@ -158,21 +164,39 @@ class ParkingManager private constructor(private val context: Context) {
         return Intent(Intent.ACTION_VIEW, uri)
     }
 
-    private fun resolveAddress(lat: Double, lng: Double): String {
+    private suspend fun resolveAddress(lat: Double, lng: Double): String {
+        val fallback = "%.5f, %.5f".format(lat, lng)
         return try {
             val geocoder = Geocoder(context, Locale.getDefault())
-            val list = geocoder.getFromLocation(lat, lng, 1)
+            val list: List<Address>? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                withTimeoutOrNull(4_000L) {
+                    suspendCancellableCoroutine { cont ->
+                        geocoder.getFromLocation(lat, lng, 1, object : Geocoder.GeocodeListener {
+                            override fun onGeocode(addresses: MutableList<Address>) {
+                                if (cont.isActive) cont.resume(addresses)
+                            }
+
+                            override fun onError(errorMessage: String?) {
+                                if (cont.isActive) cont.resume(null)
+                            }
+                        })
+                    }
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                geocoder.getFromLocation(lat, lng, 1)
+            }
             if (!list.isNullOrEmpty()) {
                 val addr = list[0]
                 val feature = addr.subLocality ?: addr.featureName ?: addr.thoroughfare
                 val locality = addr.locality ?: addr.subAdminArea
                 if (feature != null && locality != null) "$feature, $locality"
-                else addr.getAddressLine(0) ?: "%.5f, %.5f".format(lat, lng)
+                else addr.getAddressLine(0) ?: fallback
             } else {
-                "%.5f, %.5f".format(lat, lng)
+                fallback
             }
         } catch (_: Exception) {
-            "%.5f, %.5f".format(lat, lng)
+            fallback
         }
     }
 }

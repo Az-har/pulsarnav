@@ -299,6 +299,7 @@ class CallManager private constructor(private val context: Context) {
         )
     }
 
+    @Suppress("DEPRECATION")
     fun acceptIncomingCall() {
         try {
             telecomManager?.acceptRingingCall()
@@ -309,6 +310,7 @@ class CallManager private constructor(private val context: Context) {
         }
     }
 
+    @Suppress("DEPRECATION")
     fun rejectIncomingCall() {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -324,6 +326,7 @@ class CallManager private constructor(private val context: Context) {
         }
     }
 
+    @Suppress("DEPRECATION")
     fun rejectIncomingCallWithSms() {
         val callerNumber = synchronized(stateLock) {
             wasRejectedByUser = true

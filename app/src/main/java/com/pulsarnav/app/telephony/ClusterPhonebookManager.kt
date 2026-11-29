@@ -82,13 +82,19 @@ class ClusterPhonebookManager private constructor(private val context: Context) 
             ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
             ContactsContract.CommonDataKinds.Phone.NUMBER
         )
+        val sortOrder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC"
+        } else {
+            @Suppress("DEPRECATION")
+            "${ContactsContract.CommonDataKinds.Phone.TIMES_CONTACTED} DESC, ${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC"
+        }
         try {
             context.contentResolver.query(
                 ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
                 projection,
                 "${ContactsContract.CommonDataKinds.Phone.STARRED} = 1",
                 null,
-                "${ContactsContract.CommonDataKinds.Phone.TIMES_CONTACTED} DESC, ${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC"
+                sortOrder
             )?.use { cursor ->
                 val nameCol = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
                 val numCol = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)

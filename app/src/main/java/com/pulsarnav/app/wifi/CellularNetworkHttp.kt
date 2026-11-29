@@ -17,7 +17,6 @@ import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Shared HTTP helper that routes requests over Cellular mobile data even when the phone is
@@ -33,6 +32,14 @@ object CellularNetworkHttp {
     private val pinLock = Any()
     private var persistentCellCallback: ConnectivityManager.NetworkCallback? = null
     private var persistentCellCm: ConnectivityManager? = null
+    private var inFlightCellLatch: CountDownLatch? = null
+
+    private fun closeErrorStreamQuietly(conn: HttpURLConnection) {
+        try {
+            conn.errorStream?.close()
+        } catch (_: Exception) {
+        }
+    }
 
     fun getText(
         context: Context,
@@ -42,7 +49,10 @@ object CellularNetworkHttp {
         headers: Map<String, String> = emptyMap()
     ): String? {
         return withHttpConnection(context, url, "GET", connectTimeoutMs, readTimeoutMs, headers) { conn ->
-            if (conn.responseCode !in 200..299) return@withHttpConnection null
+            if (conn.responseCode !in 200..299) {
+                closeErrorStreamQuietly(conn)
+                return@withHttpConnection null
+            }
             conn.inputStream.bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
         }
     }
@@ -56,7 +66,10 @@ object CellularNetworkHttp {
         headers: Map<String, String> = emptyMap()
     ): ByteArray? {
         return withHttpConnection(context, url, "GET", connectTimeoutMs, readTimeoutMs, headers) { conn ->
-            if (conn.responseCode !in 200..299) return@withHttpConnection null
+            if (conn.responseCode !in 200..299) {
+                closeErrorStreamQuietly(conn)
+                return@withHttpConnection null
+            }
             readBounded(conn.inputStream, maxBytes)
         }
     }
@@ -80,7 +93,10 @@ object CellularNetworkHttp {
                 OutputStreamWriter(conn.outputStream, StandardCharsets.UTF_8).use { it.write(encodedBody) }
             }
         ) { conn ->
-            if (conn.responseCode !in 200..299) return@withHttpConnection null
+            if (conn.responseCode !in 200..299) {
+                closeErrorStreamQuietly(conn)
+                return@withHttpConnection null
+            }
             conn.inputStream.bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
         }
     }
@@ -258,6 +274,8 @@ object CellularNetworkHttp {
             persistentCellCallback = null
             persistentCellCm = null
             cachedCellularNetwork = null
+            inFlightCellLatch?.countDown()
+            inFlightCellLatch = null
             if (cb != null && cm != null) {
                 try {
                     cm.unregisterNetworkCallback(cb)
@@ -283,72 +301,66 @@ object CellularNetworkHttp {
             return block(existingCell)
         }
 
-        // Slow path: SoftAP is active while cellular hasn't been pinned yet; keep a single shared
-        // cellular request alive instead of churning the PDN up and down on every tile/route call.
-        var temporaryCallback: ConnectivityManager.NetworkCallback? = null
-        val requestedNet = AtomicReference<Network?>(null)
+        // Slow path: SoftAP is active while cellular hasn't been pinned yet; coalesce concurrent tile/route
+        // threads onto one shared cellular request instead of churning ConnectivityManager PDN requests.
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.CHANGE_NETWORK_STATE) ==
             PackageManager.PERMISSION_GRANTED
         ) {
             try {
-                val latch = CountDownLatch(1)
-                val req = NetworkRequest.Builder()
-                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                    .addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
-                    .build()
-                val cb = object : ConnectivityManager.NetworkCallback() {
-                    override fun onAvailable(network: Network) {
-                        requestedNet.compareAndSet(null, network)
-                        cachedCellularNetwork = network
-                        latch.countDown()
-                    }
-
-                    override fun onLost(network: Network) {
-                        synchronized(pinLock) {
-                            if (cachedCellularNetwork == network) {
-                                cachedCellularNetwork = null
-                            }
-                            if (persistentCellCallback === this) {
-                                persistentCellCallback = null
-                                persistentCellCm = null
-                            }
-                        }
-                    }
-
-                    override fun onUnavailable() {
-                        synchronized(pinLock) {
-                            if (persistentCellCallback === this) {
-                                persistentCellCallback = null
-                                persistentCellCm = null
-                            }
-                        }
-                        latch.countDown()
-                    }
-                }
+                var latchToAwait: CountDownLatch? = null
                 synchronized(pinLock) {
-                    if (persistentCellCallback == null) {
-                        cm.requestNetwork(req, cb, 2500)
+                    val activeLatch = inFlightCellLatch
+                    if (persistentCellCallback != null && activeLatch != null) {
+                        latchToAwait = activeLatch
+                    } else if (persistentCellCallback == null) {
+                        val latch = CountDownLatch(1)
+                        inFlightCellLatch = latch
+                        latchToAwait = latch
+                        val req = NetworkRequest.Builder()
+                            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                            .addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
+                            .build()
+                        val cb = object : ConnectivityManager.NetworkCallback() {
+                            override fun onAvailable(network: Network) {
+                                cachedCellularNetwork = network
+                                latch.countDown()
+                            }
+
+                            override fun onLost(network: Network) {
+                                synchronized(pinLock) {
+                                    if (cachedCellularNetwork == network) {
+                                        cachedCellularNetwork = null
+                                    }
+                                    if (persistentCellCallback === this) {
+                                        persistentCellCallback = null
+                                        persistentCellCm = null
+                                        inFlightCellLatch = null
+                                    }
+                                }
+                                latch.countDown()
+                            }
+
+                            override fun onUnavailable() {
+                                synchronized(pinLock) {
+                                    if (persistentCellCallback === this) {
+                                        persistentCellCallback = null
+                                        persistentCellCm = null
+                                        inFlightCellLatch = null
+                                    }
+                                }
+                                latch.countDown()
+                            }
+                        }
                         persistentCellCallback = cb
                         persistentCellCm = cm
-                    } else {
-                        temporaryCallback = cb
-                        cm.requestNetwork(req, cb, 2000)
+                        cm.requestNetwork(req, cb, 2500)
                     }
                 }
-                latch.await(2200L, TimeUnit.MILLISECONDS)
+                latchToAwait?.await(2200L, TimeUnit.MILLISECONDS)
             } catch (_: Exception) {
             }
         }
-        return try {
-            block(requestedNet.get() ?: cachedCellularNetwork ?: findExistingCellularInternet(cm))
-        } finally {
-            temporaryCallback?.let { cb ->
-                try {
-                    cm.unregisterNetworkCallback(cb)
-                } catch (_: Exception) {
-                }
-            }
-        }
+        return block(cachedCellularNetwork ?: findExistingCellularInternet(cm))
     }
 
     @Suppress("DEPRECATION")

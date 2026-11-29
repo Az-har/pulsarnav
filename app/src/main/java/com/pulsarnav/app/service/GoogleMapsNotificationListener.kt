@@ -85,7 +85,7 @@ class GoogleMapsNotificationListener : NotificationListenerService() {
         }
 
         private val ICON_KEYS = arrayOf(
-            Notification.EXTRA_LARGE_ICON,
+            "android.largeIcon",
             Notification.EXTRA_PICTURE,
             "android.ongoingActivityNoti.chipIcon",
             "android.ongoingActivityNoti.nowbarIcon",
@@ -326,6 +326,7 @@ class GoogleMapsNotificationListener : NotificationListenerService() {
                 ex.containsKey(Notification.EXTRA_BIG_TEXT))
     }
 
+    @Suppress("DEPRECATION")
     private fun extractIconObject(notification: Notification, ex: Bundle): Any? {
         for (key in ICON_KEYS) {
             val obj = try {

@@ -270,12 +270,12 @@ object GoogleMapsNotificationParser {
         }
 
         if (s.contains("destination")) {
-            val m = when {
+            val destManeuver = when {
                 s.contains("right") -> Maneuver.TURN_SLIGHT_RIGHT
                 s.contains("left") -> Maneuver.TURN_SLIGHT_LEFT
                 else -> Maneuver.STRAIGHT
             }
-            return ManeuverResult(m, 0)
+            return ManeuverResult(destManeuver, 0)
         }
 
         return null
