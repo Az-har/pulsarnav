@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.3.23] - 2026-12-02
+
+### Fixed
+- **TFT Map Freeze at Start Position (`TftCockpitDisplayController` & `TftNavigationMapEngine`)**:
+  - Restored safe ESP32/lwIP cluster-friendly UDP frame pacing (`REDRAW_INTERVAL_MS = 85 ms`, minimum `35 ms` inter-frame breather, `MIN_IMMEDIATE_REFRESH_GAP_MS = 70 ms`), preventing the 20 FPS burst rate introduced in v1.3.21 from overrunning the TFT cluster's UDP socket/JPEG decoder once speed exceeded `4 km/h`.
+  - Wrapped headless frame rendering in exception protection inside `headlessTickRunnable` and balanced `TftHeadlessRenderThread` / `TftUdpSenderThread` scheduling priorities.
+  - Restored `1000 ms` standard GNSS interval (`0 m` distance gate) and relaxed accuracy tolerance (`<= 150 m` GPS / `<= 250 m` fallback) so pocket/initial GPS fixes never stall location tracking.
+
+---
+
 ## [1.3.22] - 2026-11-29
 
 ### Upgraded & Hardened

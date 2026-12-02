@@ -529,11 +529,21 @@ class TftNavigationMapEngineTest {
                 hasExistingFix = true
             )
         )
-        // Reject wildly inaccurate GPS spike when recent GPS exists
-        assertFalse(
+        // Allow moderate pocket GPS accuracy (90m <= 150m), reject wildly inaccurate 180m spike
+        assertTrue(
             TftMapMathAndParser.shouldAcceptLocationFix(
                 provider = "gps",
                 accuracyMeters = 90f,
+                hasAccuracy = true,
+                timestampMs = 11_000L,
+                lastGpsProviderTimestampMs = 10_000L,
+                hasExistingFix = true
+            )
+        )
+        assertFalse(
+            TftMapMathAndParser.shouldAcceptLocationFix(
+                provider = "gps",
+                accuracyMeters = 180f,
                 hasAccuracy = true,
                 timestampMs = 11_000L,
                 lastGpsProviderTimestampMs = 10_000L,

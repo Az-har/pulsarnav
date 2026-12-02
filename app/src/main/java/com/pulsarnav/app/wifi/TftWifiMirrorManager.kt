@@ -134,7 +134,7 @@ class TftWifiMirrorManager private constructor(private val context: Context) {
     private val udpDispatcherExecutor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "TftUdpSenderThread").apply {
             isDaemon = true
-            priority = Thread.MAX_PRIORITY
+            priority = Thread.NORM_PRIORITY + 1
         }
     }
 

@@ -178,7 +178,7 @@ object TftMapMathAndParser {
     private const val EARTH_RADIUS_M = 6_371_000.0
     private const val ARRIVAL_THRESHOLD_M = 25.0
     const val OFF_ROUTE_REROUTE_THRESHOLD_M = 35.0
-    const val NETWORK_SUPPRESS_AFTER_GPS_MS = 8_000L
+    const val NETWORK_SUPPRESS_AFTER_GPS_MS = 6_000L
 
     fun shouldAcceptLocationFix(
         provider: String?,
@@ -192,7 +192,7 @@ object TftMapMathAndParser {
         if (!isGps && lastGpsProviderTimestampMs > 0L && timestampMs - lastGpsProviderTimestampMs < NETWORK_SUPPRESS_AFTER_GPS_MS) {
             return false
         }
-        val maxAcc = if (isGps) 60f else 100f
+        val maxAcc = if (isGps) 150f else 250f
         if (hasExistingFix && hasAccuracy && accuracyMeters > maxAcc && lastGpsProviderTimestampMs > 0L && timestampMs - lastGpsProviderTimestampMs < 15_000L) {
             return false
         }
@@ -1258,10 +1258,10 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
             val looper = thread.looper
 
             if (hasFine && lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 400L, 0f, locationListener, looper)
+                lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, locationListener, looper)
             }
             if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
-                lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 3000L, 15f, locationListener, looper)
+                lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 2500L, 10f, locationListener, looper)
             }
             gpsListening = true
             Log.i(TAG, "Started lock-proof GPS location tracking on dedicated background HandlerThread")
