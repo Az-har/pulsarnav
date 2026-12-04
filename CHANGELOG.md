@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.3.24] - 2026-12-04
+
+### Reverted & Fixed
+- **Restored `v1.3.20` (`3d94a2c`) Map, Mirroring & Location Pipeline**:
+  - Reverted `TftNavigationMapEngine.kt`, `TftCockpitDisplayController.kt`, `TftWifiMirrorManager.kt`, `RideTracker.kt`, `CellularNetworkHttp.kt`, and `TftNavigationMapEngineTest.kt` cleanly back to the verified `v1.3.20` runtime implementation, removing all post-`v1.3.20` location filtering (`shouldAcceptLocationFix`), distance/rate changes, frame throttling, UDP frame wrapper copies, and dual `RideTrackerGpsThread` scheduling.
+- **Diagnostics**:
+  - Added non-blocking, rate-limited `[MAPS] LiveMap` logs for GPS tracking start/stop and periodic fix telemetry (`provider`, speed, bearing, accuracy) to aid any future on-bike diagnostics without logging raw coordinates.
+
+---
+
 ## [1.3.23] - 2026-12-02
 
 ### Fixed

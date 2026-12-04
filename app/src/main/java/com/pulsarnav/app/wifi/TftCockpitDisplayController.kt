@@ -63,9 +63,8 @@ class TftCockpitDisplayController(
 
     companion object {
         private const val TAG = "TftCockpitDisplay"
-        private const val REDRAW_INTERVAL_MS = 85L
+        private const val REDRAW_INTERVAL_MS = 65L
         private const val STATIC_KEEPALIVE_INTERVAL_MS = 600L
-        private const val MIN_IMMEDIATE_REFRESH_GAP_MS = 70L
 
         // Unified 800x480 interactive hitboxes placed strictly inside NS400Z unobstructed safe zones
         const val FOOTER_THEME_LEFT = TftWifiProtocol.NS400Z_POCKET_LEFT
@@ -205,16 +204,6 @@ class TftCockpitDisplayController(
         } catch (_: Exception) {}
     }
 
-    private fun currentLiveGpsSpeedKmh(): Float {
-        val rideSpeed = try {
-            RideTracker.getInstance(context).getLiveRideSnapshot().currentSpeedKmh
-        } catch (_: Exception) {
-            0f
-        }
-        val engineSpeed = mapEngine.uiState.value.speedKmh
-        return maxOf(rideSpeed, engineSpeed)
-    }
-
     private val immediateRefreshRunnable = Runnable {
         renderAndEmitHeadlessFrame()
     }
@@ -222,17 +211,15 @@ class TftCockpitDisplayController(
     private val headlessTickRunnable = object : Runnable {
         override fun run() {
             if (!running || activeSource == TftMirrorSource.LIVE_SCREEN_CAST) return
-            val frameStartMs = SystemClock.elapsedRealtime()
-            try {
-                renderAndEmitHeadlessFrame()
-            } catch (t: Throwable) {
-                Log.w(TAG, "Headless frame render error: ${t.message}")
+            renderAndEmitHeadlessFrame()
+            val gpsSpeed = try {
+                RideTracker.getInstance(context).getLiveRideSnapshot().currentSpeedKmh
+            } catch (_: Exception) {
+                0f
             }
-            val renderElapsedMs = (SystemClock.elapsedRealtime() - frameStartMs).coerceAtLeast(0L)
-            val isStationary = clusterStationary && (currentLiveGpsSpeedKmh() < 4.0f)
-            val targetIntervalMs = if (isStationary) STATIC_KEEPALIVE_INTERVAL_MS else REDRAW_INTERVAL_MS
-            val nextDelayMs = (targetIntervalMs - renderElapsedMs).coerceAtLeast(35L)
-            workerHandler?.postDelayed(this, nextDelayMs)
+            val isStationary = clusterStationary && (gpsSpeed < 4.0f)
+            val delayMs = if (isStationary) STATIC_KEEPALIVE_INTERVAL_MS else REDRAW_INTERVAL_MS
+            workerHandler?.postDelayed(this, delayMs)
         }
     }
 
@@ -382,16 +369,13 @@ class TftCockpitDisplayController(
     }
 
     fun updateBikeStationary(stationary: Boolean) {
-        val wasStationary = clusterStationary
-        val actuallyStationary = stationary && (currentLiveGpsSpeedKmh() < 4.0f)
-        clusterStationary = actuallyStationary
-        if (wasStationary && !actuallyStationary && running && activeSource != TftMirrorSource.LIVE_SCREEN_CAST) {
-            workerHandler?.let { handler ->
-                handler.removeCallbacks(headlessTickRunnable)
-                handler.post(headlessTickRunnable)
-            }
-            return
+        val gpsSpeed = try {
+            RideTracker.getInstance(context).getLiveRideSnapshot().currentSpeedKmh
+        } catch (_: Exception) {
+            0f
         }
+        val actuallyStationary = stationary && (gpsSpeed < 4.0f)
+        clusterStationary = actuallyStationary
         refreshFrameNow()
     }
 
@@ -418,10 +402,6 @@ class TftCockpitDisplayController(
 
     fun refreshFrameNow() {
         if (!running || activeSource == TftMirrorSource.LIVE_SCREEN_CAST) return
-        val now = SystemClock.elapsedRealtime()
-        if (!clusterStationary && now - lastCaptureTimestampMs < MIN_IMMEDIATE_REFRESH_GAP_MS) {
-            return
-        }
         val handler = workerHandler ?: return
         handler.removeCallbacks(immediateRefreshRunnable)
         handler.post(immediateRefreshRunnable)

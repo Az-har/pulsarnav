@@ -9,12 +9,9 @@ import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Bundle
-import android.os.HandlerThread
-import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import com.pulsarnav.app.data.AppSettings
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -53,15 +50,11 @@ class RideTracker private constructor(private val context: Context) {
 
     private val prefs: SharedPreferences =
         context.getSharedPreferences("pulsarnav_trips", Context.MODE_PRIVATE)
-    private val persistenceDispatcher = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "RideTrackerPersistThread").apply { isDaemon = true }
-    }.asCoroutineDispatcher()
-    private val scope = CoroutineScope(SupervisorJob() + persistenceDispatcher)
+    private val persistenceDispatcher = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+    private val scope = CoroutineScope(persistenceDispatcher)
 
     companion object {
         private const val KEY_TRIP_LIST = "saved_trip_list"
-        private const val MAX_ACCEPTABLE_ACCURACY_M = 65f
-        private const val MAX_REALISTIC_SPEED_MPS = 65f // 234 km/h spike guard
 
         @Volatile
         @SuppressLint("StaticFieldLeak")
@@ -84,8 +77,6 @@ class RideTracker private constructor(private val context: Context) {
     private var rideDistanceMeters: Double = 0.0
     private var topSpeedMps: Float = 0f
     private var lastLocation: Location? = null
-    private var lastLocationElapsedMs: Long = 0L
-    private var locationThread: HandlerThread? = null
 
     fun getLiveRideSnapshot(): LiveRideSnapshot {
         return synchronized(stateLock) {
@@ -105,27 +96,19 @@ class RideTracker private constructor(private val context: Context) {
 
     private val locationListener = object : LocationListener {
         override fun onLocationChanged(location: Location) {
-            if (location.hasAccuracy() && location.accuracy > MAX_ACCEPTABLE_ACCURACY_M) {
-                return
-            }
-            val nowMs = SystemClock.elapsedRealtime()
             synchronized(stateLock) {
                 if (!isTracking) return
                 val last = lastLocation
                 if (last != null) {
                     val stepDist = last.distanceTo(location)
-                    val dtSec = ((nowMs - lastLocationElapsedMs) / 1000f).coerceAtLeast(0.5f)
-                    if (stepDist > 1.0 && stepDist / dtSec <= MAX_REALISTIC_SPEED_MPS) {
+                    if (stepDist > 1.0) { // filter GPS jitter
                         rideDistanceMeters += stepDist
-                    } else if (stepDist / dtSec > MAX_REALISTIC_SPEED_MPS) {
-                        return
                     }
                 }
-                if (location.hasSpeed() && location.speed in 0f..MAX_REALISTIC_SPEED_MPS && location.speed > topSpeedMps) {
+                if (location.hasSpeed() && location.speed > topSpeedMps) {
                     topSpeedMps = location.speed
                 }
                 lastLocation = location
-                lastLocationElapsedMs = nowMs
             }
         }
 
@@ -144,7 +127,6 @@ class RideTracker private constructor(private val context: Context) {
             PackageManager.PERMISSION_GRANTED
         if (!hasFine && !hasCoarse) return
 
-        val thread: HandlerThread
         synchronized(stateLock) {
             if (isTracking) return
 
@@ -153,35 +135,22 @@ class RideTracker private constructor(private val context: Context) {
             rideDistanceMeters = 0.0
             topSpeedMps = 0f
             lastLocation = null
-            lastLocationElapsedMs = 0L
-            thread = locationThread ?: HandlerThread("RideTrackerGpsThread").apply { start() }.also {
-                locationThread = it
-            }
         }
 
         val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: run {
-            stopTrackingThreadLocked()
+            synchronized(stateLock) { isTracking = false }
             return
         }
         try {
-            val looper = thread.looper
             if (hasFine && lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 2000L, 5f, locationListener, looper)
+                lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 2000L, 5f, locationListener)
             } else if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
-                lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 2000L, 5f, locationListener, looper)
+                lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 2000L, 5f, locationListener)
             } else {
-                stopTrackingThreadLocked()
+                synchronized(stateLock) { isTracking = false }
             }
         } catch (_: Exception) {
-            stopTrackingThreadLocked()
-        }
-    }
-
-    private fun stopTrackingThreadLocked() {
-        synchronized(stateLock) {
-            isTracking = false
-            locationThread?.quitSafely()
-            locationThread = null
+            synchronized(stateLock) { isTracking = false }
         }
     }
 
@@ -190,22 +159,18 @@ class RideTracker private constructor(private val context: Context) {
         val startTime: Long
         val endTime = System.currentTimeMillis()
         val topSpeedKmh: Double
-        val threadToStop: HandlerThread?
         synchronized(stateLock) {
             if (!isTracking) return null
             isTracking = false
             startTime = rideStartTimeMs
             distanceKm = rideDistanceMeters / 1000.0
             topSpeedKmh = (topSpeedMps * 3.6).coerceAtLeast(0.0)
-            threadToStop = locationThread
-            locationThread = null
         }
 
         val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
         try {
             lm?.removeUpdates(locationListener)
         } catch (_: Exception) {}
-        threadToStop?.quitSafely()
 
         val durationSec = ((endTime - startTime) / 1000).coerceAtLeast(1)
         val avgSpeedKmh = if (durationSec > 0) (distanceKm / (durationSec / 3600.0)) else 0.0
@@ -232,41 +197,28 @@ class RideTracker private constructor(private val context: Context) {
      * preventing duplicates by ID and updating lifetime statistics.
      */
     fun importTrips(importedTrips: List<Trip>): Int {
-        val addedCount: Int
-        val updated: List<Trip>?
-        synchronized(stateLock) {
-            val current = _tripHistory.value.toMutableList()
-            val existingIds = current.map { it.id }.toSet()
-            var count = 0
-            for (t in importedTrips) {
-                if (t.id !in existingIds) {
-                    current.add(t)
-                    count++
-                }
-            }
-            addedCount = count
-            if (addedCount > 0) {
-                val sorted = current.sortedByDescending { it.startTimeMs }
-                _tripHistory.value = sorted
-                updated = sorted
-            } else {
-                updated = null
+        val current = _tripHistory.value.toMutableList()
+        val existingIds = current.map { it.id }.toSet()
+        var addedCount = 0
+        for (t in importedTrips) {
+            if (t.id !in existingIds) {
+                current.add(t)
+                addedCount++
             }
         }
-        if (updated != null) {
-            saveTrips(updated)
+        if (addedCount > 0) {
+            val sorted = current.sortedByDescending { it.startTimeMs }
+            _tripHistory.value = sorted
+            saveTrips(sorted)
         }
         return addedCount
     }
 
     private fun saveTrip(trip: Trip) {
-        val updated = synchronized(stateLock) {
-            val current = _tripHistory.value.toMutableList()
-            current.add(0, trip)
-            _tripHistory.value = current
-            current.toList()
-        }
-        saveTrips(updated)
+        val current = _tripHistory.value.toMutableList()
+        current.add(0, trip)
+        _tripHistory.value = current
+        saveTrips(current)
     }
 
     private fun saveTrips(trips: List<Trip>) {
