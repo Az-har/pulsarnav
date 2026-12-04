@@ -25,6 +25,10 @@ object GoogleMapsNotificationParser {
     private val ETA_HR_REGEX = Pattern.compile("(\\d+)\\s*(?:hr|hour)", Pattern.CASE_INSENSITIVE)
     private val STREET_META_ONLY_REGEX = Regex("(?i)^(?:\\d+(?:[.,]\\d+)?\\s*(?:km|mi|ft|yd|m|min|hr|hours?)|\\d{1,2}:\\d{2}\\s*(?:[ap]m)?|[\\s·•|,()\\-])+$")
     private val ROUNDABOUT_LEFT_REGEX = Regex("(?i)\\b(?:turn\\s+left|keep\\s+left|bear\\s+left|exit\\s+left|left)\\b")
+    private val COMMA_THOUSANDS_REGEX = Regex("\\d{1,3}(,\\d{3})+(?:\\.\\d+)?")
+    private val TURN_PREFIX_REGEX = Regex("(?i)^(?:head (?:north|south|east|west|toward)|turn (?:left|right|sharp left|sharp right|slight left|slight right)|take a (?:left|right)|keep (?:left|right)|continue (?:onto|on|straight)?)\\s+(?:on|onto|toward|at)?\\s*")
+    private val STREET_CLEAN_REGEX = Regex("[^0-9a-zA-Z. ]")
+    private val WHITESPACE_REGEX = Regex("\\s+")
     private const val MAX_STREET_LEN = 31
 
     fun parse(
@@ -287,7 +291,7 @@ object GoogleMapsNotificationParser {
         if (!m.find()) return -1
 
         val rawNum = m.group(1) ?: return -1
-        val numStr = if (rawNum.matches(Regex("\\d{1,3}(,\\d{3})+(?:\\.\\d+)?"))) {
+        val numStr = if (rawNum.matches(COMMA_THOUSANDS_REGEX)) {
             rawNum.replace(",", "")
         } else {
             rawNum.replace(',', '.')
@@ -358,10 +362,7 @@ object GoogleMapsNotificationParser {
         if (s.isBlank()) {
             s = title.trim()
             // Strip direction prefixes like "Head north on", "Turn left onto", "Keep right at"
-            s = s.replace(
-                Regex("(?i)^(?:head (?:north|south|east|west|toward)|turn (?:left|right|sharp left|sharp right|slight left|slight right)|take a (?:left|right)|keep (?:left|right)|continue (?:onto|on|straight)?)\\s+(?:on|onto|toward|at)?\\s*"),
-                ""
-            )
+            s = s.replace(TURN_PREFIX_REGEX, "")
         }
         if (s.startsWith("toward ", ignoreCase = true)) s = s.substring(7)
         if (s.startsWith("onto ", ignoreCase = true)) s = s.substring(5)
@@ -372,7 +373,7 @@ object GoogleMapsNotificationParser {
         s = OtcPacketBuilder.transliterateAscii(s)
 
         // Clean to alphanumerics and clamp to 31 characters matching OtcPacketBuilder capacity
-        val sanitized = s.replace(Regex("[^0-9a-zA-Z. ]"), " ").replace(Regex("\\s+"), " ").trim()
+        val sanitized = s.replace(STREET_CLEAN_REGEX, " ").replace(WHITESPACE_REGEX, " ").trim()
         return if (sanitized.length > MAX_STREET_LEN) sanitized.take(MAX_STREET_LEN).trim() else sanitized
     }
 }

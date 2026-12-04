@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.3.25] - 2026-12-04
+
+### Optimized & Upgraded
+- **BLE & Notification Parser Hot Paths (`OtcPacketBuilder.kt`, `GoogleMapsNotificationParser.kt`, `GoogleMapsNotificationListener.kt`)**:
+  - Precompiled regex patterns for 500 ms turn-by-turn BLE street text sanitization, cluster Unicode cleanup, and Google Maps notification distance/street parsing, eliminating per-update pattern compilation.
+  - Short-circuited SMS package filtering on `isWhatsAppAlertsEnabled` and static `SMS_PACKAGES` before invoking `Telephony.Sms.getDefaultSmsPackage(...)` IPC on unrelated Android notifications.
+- **Maneuver Icon Matching (`ManeuverMatcher.kt`)**:
+  - Reused a single `128x128` `Bitmap`/`Canvas` across all Google Maps template drawables during initialization instead of allocating 60+ bitmaps, and reused the pixel buffer in-place in `normalize()` to eliminate `lum` and `fg` intermediate array allocations per turn icon match.
+- **Fuel & Maintenance Managers (`FuelLogManager.kt`, `MaintenanceManager.kt`)**:
+  - Replaced per-bind `SimpleDateFormat` allocations in `FuelEntry.formattedDate` with a locale-aware cached `DateTimeFormatter`, and guarded `FuelLogManager` mutations with `stateLock`.
+  - Precompiled whitespace/currency regexes in `GloveboxExpiryEvaluator` and `MaintenanceMath`, and avoided redundant `NotificationChannel` IPC calls after initial registration.
+- **Preserved Stability**: Kept the verified `v1.3.20` (`v1.3.24`) TFT Live Map, GPS tracking, headless display, Wi-Fi mirroring, and `RideTracker` runtime pipeline untouched.
+
+---
+
 ## [1.3.24] - 2026-12-04
 
 ### Reverted & Fixed

@@ -8,10 +8,31 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.UUID
+
+private object FuelDateFormatter {
+    @Volatile
+    private var cachedLocale: Locale? = null
+    @Volatile
+    private var cachedFormatter: DateTimeFormatter? = null
+
+    fun format(timestampMs: Long): String {
+        val locale = Locale.getDefault()
+        val fmt = if (locale == cachedLocale && cachedFormatter != null) {
+            cachedFormatter!!
+        } else {
+            DateTimeFormatter.ofPattern("dd MMM yyyy", locale).also {
+                cachedFormatter = it
+                cachedLocale = locale
+            }
+        }
+        return Instant.ofEpochMilli(timestampMs).atZone(ZoneId.systemDefault()).format(fmt)
+    }
+}
 
 data class FuelEntry(
     val id: String,
@@ -23,7 +44,7 @@ data class FuelEntry(
     val isFullTank: Boolean = true
 ) {
     val formattedDate: String
-        get() = SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date(timestampMs))
+        get() = FuelDateFormatter.format(timestampMs)
 }
 
 data class FuelStats(
@@ -51,6 +72,7 @@ class FuelLogManager private constructor(private val context: Context) {
         }
     }
 
+    private val stateLock = Any()
     private val _entries = MutableStateFlow<List<FuelEntry>>(loadEntries())
     val entries: StateFlow<List<FuelEntry>> = _entries.asStateFlow()
 
@@ -73,11 +95,14 @@ class FuelLogManager private constructor(private val context: Context) {
             isFullTank = isFullTank
         )
 
-        val current = _entries.value.toMutableList()
-        current.add(0, entry)
-        val recalculated = FuelEconomyCalculator.recalculateChainedStats(current)
-        _entries.value = recalculated
-        _stats.value = FuelEconomyCalculator.computeStats(recalculated)
+        val recalculated = synchronized(stateLock) {
+            val current = _entries.value.toMutableList()
+            current.add(0, entry)
+            FuelEconomyCalculator.recalculateChainedStats(current).also { updated ->
+                _entries.value = updated
+                _stats.value = FuelEconomyCalculator.computeStats(updated)
+            }
+        }
         saveEntries(recalculated)
 
         val maintenanceManager = MaintenanceManager.getInstance(context)
@@ -96,45 +121,53 @@ class FuelLogManager private constructor(private val context: Context) {
         totalCostInr: Double,
         isFullTank: Boolean? = null
     ): FuelEntry? {
-        val current = _entries.value.toMutableList()
-        val index = current.indexOfFirst { it.id == id }
-        if (index == -1) return null
+        var oldEntryOdoKm = 0.0
+        var updatedEntry: FuelEntry? = null
+        val recalculated = synchronized(stateLock) {
+            val current = _entries.value.toMutableList()
+            val index = current.indexOfFirst { it.id == id }
+            if (index == -1) return null
 
-        val old = current[index]
-        val updated = old.copy(
-            odometerKm = odometerKm,
-            liters = liters,
-            totalCostInr = totalCostInr,
-            isFullTank = isFullTank ?: old.isFullTank
-        )
-        current[index] = updated
-        val recalculated = FuelEconomyCalculator.recalculateChainedStats(current)
-        _entries.value = recalculated
-        _stats.value = FuelEconomyCalculator.computeStats(recalculated)
+            val old = current[index]
+            oldEntryOdoKm = old.odometerKm
+            val updated = old.copy(
+                odometerKm = odometerKm,
+                liters = liters,
+                totalCostInr = totalCostInr,
+                isFullTank = isFullTank ?: old.isFullTank
+            )
+            updatedEntry = updated
+            current[index] = updated
+            FuelEconomyCalculator.recalculateChainedStats(current).also { nextList ->
+                _entries.value = nextList
+                _stats.value = FuelEconomyCalculator.computeStats(nextList)
+            }
+        }
         saveEntries(recalculated)
         val maintenanceManager = MaintenanceManager.getInstance(context)
         val currentBikeOdo = maintenanceManager.status.value.totalOdometerKm
         val syncedOdo = FuelEconomyCalculator.computeSyncedOdometerAfterUpdate(
             currentBikeOdoKm = currentBikeOdo,
-            oldEntryOdoKm = old.odometerKm,
+            oldEntryOdoKm = oldEntryOdoKm,
             allUpdatedEntries = recalculated
         )
         if (kotlin.math.abs(syncedOdo - currentBikeOdo) >= 0.05) {
             maintenanceManager.setOdometer(syncedOdo)
         }
-        return recalculated.firstOrNull { it.id == id } ?: updated
+        return recalculated.firstOrNull { it.id == id } ?: updatedEntry
     }
 
     fun deleteFuelEntry(id: String): Boolean {
-        val current = _entries.value.toMutableList()
-        val removed = current.removeAll { it.id == id }
-        if (removed) {
-            val recalculated = FuelEconomyCalculator.recalculateChainedStats(current)
-            _entries.value = recalculated
-            _stats.value = FuelEconomyCalculator.computeStats(recalculated)
-            saveEntries(recalculated)
+        val recalculated = synchronized(stateLock) {
+            val current = _entries.value.toMutableList()
+            if (!current.removeAll { it.id == id }) return false
+            FuelEconomyCalculator.recalculateChainedStats(current).also { updated ->
+                _entries.value = updated
+                _stats.value = FuelEconomyCalculator.computeStats(updated)
+            }
         }
-        return removed
+        saveEntries(recalculated)
+        return true
     }
 
     /**
@@ -142,21 +175,23 @@ class FuelLogManager private constructor(private val context: Context) {
      * preventing duplicates by ID and recalculating mileage stats.
      */
     fun importFuelEntries(importedList: List<FuelEntry>): Int {
-        val current = _entries.value.toMutableList()
-        val existingIds = current.map { it.id }.toSet()
         var addedCount = 0
-        for (item in importedList) {
-            if (item.id !in existingIds) {
-                current.add(item)
-                addedCount++
+        val recalculated = synchronized(stateLock) {
+            val current = _entries.value.toMutableList()
+            val existingIds = current.mapTo(HashSet()) { it.id }
+            for (item in importedList) {
+                if (existingIds.add(item.id)) {
+                    current.add(item)
+                    addedCount++
+                }
+            }
+            if (addedCount <= 0) return 0
+            FuelEconomyCalculator.recalculateChainedStats(current).also { updated ->
+                _entries.value = updated
+                _stats.value = FuelEconomyCalculator.computeStats(updated)
             }
         }
-        if (addedCount > 0) {
-            val recalculated = FuelEconomyCalculator.recalculateChainedStats(current)
-            _entries.value = recalculated
-            _stats.value = FuelEconomyCalculator.computeStats(recalculated)
-            saveEntries(recalculated)
-        }
+        saveEntries(recalculated)
         return addedCount
     }
 

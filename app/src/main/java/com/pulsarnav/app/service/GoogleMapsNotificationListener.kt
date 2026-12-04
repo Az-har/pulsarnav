@@ -198,15 +198,21 @@ class GoogleMapsNotificationListener : NotificationListenerService() {
                 }
             }
             else -> {
-                val defaultSmsPkg = try {
-                    Telephony.Sms.getDefaultSmsPackage(applicationContext)
-                } catch (_: Exception) {
-                    null
-                }
-                if (isKnownSmsPackage(sbn.packageName, defaultSmsPkg) &&
-                    com.pulsarnav.app.data.AppSettings.getInstance(applicationContext).isWhatsAppAlertsEnabled
-                ) {
-                    handleMessagingNotification(sbn, AlertType.SMS)
+                if (com.pulsarnav.app.data.AppSettings.getInstance(applicationContext).isWhatsAppAlertsEnabled) {
+                    val pkg = sbn.packageName
+                    val isSms = if (pkg in SMS_PACKAGES) {
+                        true
+                    } else {
+                        val defaultSmsPkg = try {
+                            Telephony.Sms.getDefaultSmsPackage(applicationContext)
+                        } catch (_: Exception) {
+                            null
+                        }
+                        isKnownSmsPackage(pkg, defaultSmsPkg)
+                    }
+                    if (isSms) {
+                        handleMessagingNotification(sbn, AlertType.SMS)
+                    }
                 }
             }
         }

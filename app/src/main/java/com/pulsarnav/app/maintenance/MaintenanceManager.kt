@@ -34,6 +34,7 @@ internal enum class GloveboxDocumentStatus {
 
 internal object GloveboxExpiryEvaluator {
     private const val EXPIRING_SOON_DAYS = 30L
+    private val WHITESPACE_REGEX = Regex("\\s+")
 
     private val FULL_DATE_FORMATTERS = listOf(
         "dd MMM yyyy",
@@ -68,7 +69,7 @@ internal object GloveboxExpiryEvaluator {
     }
 
     fun parseExpiryDate(rawExpiry: String?): LocalDate? {
-        val trimmed = rawExpiry?.trim()?.replace(Regex("\\s+"), " ").orEmpty()
+        val trimmed = rawExpiry?.trim()?.replace(WHITESPACE_REGEX, " ").orEmpty()
         if (trimmed.isEmpty()) return null
         for (fmt in FULL_DATE_FORMATTERS) {
             try {
@@ -108,6 +109,8 @@ internal object GloveboxExpiryEvaluator {
 }
 
 internal object MaintenanceMath {
+    private val NON_NUMERIC_CURRENCY_REGEX = Regex("[^0-9.,]")
+
     fun formatDecimal(value: Double): String = String.format(Locale.US, "%.1f", value)
 
     fun formatCurrencyAmount(amount: Double): String {
@@ -130,7 +133,7 @@ internal object MaintenanceMath {
         raw?.trim()?.replace(',', '.')?.toDoubleOrNull()
 
     fun parseCurrencyAmount(raw: String?): Double? {
-        val cleaned = raw?.replace(Regex("[^0-9.,]"), "").orEmpty()
+        val cleaned = raw?.replace(NON_NUMERIC_CURRENCY_REGEX, "").orEmpty()
         if (cleaned.isEmpty()) return null
         val lastComma = cleaned.lastIndexOf(',')
         val lastDot = cleaned.lastIndexOf('.')
@@ -220,6 +223,9 @@ class MaintenanceManager private constructor(private val context: Context) {
             }
         }
     }
+
+    @Volatile
+    private var notificationChannelRegistered = false
 
     private val _status = MutableStateFlow(computeStatus())
     val status: StateFlow<MaintenanceStatus> = _status.asStateFlow()
@@ -336,14 +342,17 @@ class MaintenanceManager private constructor(private val context: Context) {
 
             val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
 
-            val channel = NotificationChannel(
-                "pulsarnav_maintenance_channel",
-                "Maintenance & Service Alerts",
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = "Alerts for upcoming chain lube and scheduled periodic maintenance"
+            if (!notificationChannelRegistered) {
+                val channel = NotificationChannel(
+                    "pulsarnav_maintenance_channel",
+                    "Maintenance & Service Alerts",
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "Alerts for upcoming chain lube and scheduled periodic maintenance"
+                }
+                notificationManager.createNotificationChannel(channel)
+                notificationChannelRegistered = true
             }
-            notificationManager.createNotificationChannel(channel)
 
             val alertPrefs = context.getSharedPreferences("pulsarnav_maintenance_alerts", Context.MODE_PRIVATE)
             val lubeCycleKey = kotlin.math.round(getLastChainLubeKm() * 10.0).toLong()
