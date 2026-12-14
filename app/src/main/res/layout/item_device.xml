@@ -4,8 +4,9 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:layout_marginTop="8dp"
-    app:cardBackgroundColor="@color/surface_card"
-    app:cardCornerRadius="12dp"
+    app:cardBackgroundColor="@color/surface_elevated"
+    app:cardCornerRadius="@dimen/card_corner_radius_small"
+    app:cardElevation="0dp"
     app:strokeColor="@color/surface_border"
     app:strokeWidth="1dp">
 
@@ -49,10 +50,12 @@
             android:backgroundTint="@color/wine_red"
             android:insetTop="0dp"
             android:insetBottom="0dp"
+            android:paddingHorizontal="16dp"
             android:text="Pair"
             android:textAllCaps="false"
-            android:textColor="@color/text_primary"
+            android:textColor="@color/on_primary"
             android:textSize="13sp"
+            android:textStyle="bold"
             app:cornerRadius="19dp" />
     </LinearLayout>
 

@@ -50,13 +50,16 @@ class RideTracker private constructor(private val context: Context) {
 
     private val prefs: SharedPreferences =
         context.getSharedPreferences("pulsarnav_trips", Context.MODE_PRIVATE)
-    private val persistenceDispatcher = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+    private val persistenceDispatcher = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "ride-tracker-persist").apply { isDaemon = true }
+    }.asCoroutineDispatcher()
     private val scope = CoroutineScope(persistenceDispatcher)
 
     companion object {
         private const val KEY_TRIP_LIST = "saved_trip_list"
 
         @Volatile
+        @SuppressLint("StaticFieldLeak")
         private var instance: RideTracker? = null
 
         fun getInstance(context: Context): RideTracker {

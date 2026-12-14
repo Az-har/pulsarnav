@@ -49,8 +49,9 @@ object TftWifiProtocol {
     const val UDP_TARGET_JPEG_BYTES = 22_000
     const val UDP_MIN_JPEG_QUALITY = 25
     const val UDP_DEFAULT_JPEG_QUALITY = 60
-    const val UDP_MAX_REENCODE_ATTEMPTS = 1
-    const val UDP_MIN_CAPTURE_INTERVAL_MS = 50L
+    const val UDP_CAST_INITIAL_JPEG_QUALITY = 46
+    const val UDP_MAX_REENCODE_ATTEMPTS = 2
+    const val UDP_MIN_CAPTURE_INTERVAL_MS = 40L
     const val UDP_TX_BURST_PACKETS = 4
     const val UDP_PACKET_PACE_NANOS = 550_000L // 550 microseconds inter-packet spacing
 

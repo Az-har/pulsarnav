@@ -133,6 +133,7 @@ class BajajBleManager private constructor(private val context: Context) {
     }
 
     private val prefs: SharedPreferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val appSettings by lazy { com.pulsarnav.app.data.AppSettings.getInstance(context) }
     private val bluetoothManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
     private val bluetoothAdapter: BluetoothAdapter? get() = bluetoothManager.adapter
     private val bleThread = HandlerThread("BajajBleGatt").apply { start() }
@@ -149,15 +150,15 @@ class BajajBleManager private constructor(private val context: Context) {
     private val scanStartTimestamps = ArrayDeque<Long>()
 
     private fun resolveSavedBikeAddress(): String? {
-        val settingsMac = com.pulsarnav.app.data.AppSettings.getInstance(context).lastConnectedBikeMac
+        val settingsMac = appSettings.lastConnectedBikeMac
         if (settingsMac.isNotBlank()) return settingsMac
         return prefs.getString(PREF_LAST_BIKE_ADDR, null)?.takeIf { it.isNotBlank() }
     }
 
     var isAutoConnectEnabled: Boolean
-        get() = com.pulsarnav.app.data.AppSettings.getInstance(context).isAutoConnectEnabled
+        get() = appSettings.isAutoConnectEnabled
         set(value) {
-            com.pulsarnav.app.data.AppSettings.getInstance(context).isAutoConnectEnabled = value
+            appSettings.isAutoConnectEnabled = value
             if (!value) {
                 stopAutoConnect()
             } else if (bluetoothAdapter?.isEnabled == true && _connectionState.value is BleConnectionState.Disconnected) {
@@ -408,7 +409,9 @@ class BajajBleManager private constructor(private val context: Context) {
     private var lastAlertSenderName: String? = null
     private var lastAlertType: AlertType = AlertType.WHATSAPP
     private var lastMusicSnapshot: MediaControlManager.MediaMetadataSnapshot? = null
-    private val phonebookExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val phonebookExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "ble-phonebook-sync").apply { isDaemon = true }
+    }
 
     private val _lastClusterAction = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
     val lastClusterAction: kotlinx.coroutines.flow.StateFlow<String?> = _lastClusterAction
@@ -471,7 +474,7 @@ class BajajBleManager private constructor(private val context: Context) {
 
     private val heartbeatRunnable = Runnable {
         if (isLinkReady && bluetoothGatt != null) {
-            if (com.pulsarnav.app.data.AppSettings.getInstance(context).isTelemetrySyncEnabled ||
+            if (appSettings.isTelemetrySyncEnabled ||
                 currentCallState != CallState.NO_CALL
             ) {
                 dispatchGeneralPacketOnBle()
@@ -705,7 +708,11 @@ class BajajBleManager private constructor(private val context: Context) {
         _connectionState.value = BleConnectionState.Scanning
 
         val settings = ScanSettings.Builder()
-            .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+            .setScanMode(
+                if (isManualScan) ScanSettings.SCAN_MODE_LOW_LATENCY
+                else ScanSettings.SCAN_MODE_BALANCED
+            )
+            .setMatchMode(ScanSettings.MATCH_MODE_AGGRESSIVE)
             .build()
 
         val savedAddress = resolveSavedBikeAddress()
@@ -1976,7 +1983,6 @@ class BajajBleManager private constructor(private val context: Context) {
 
     private fun isTftCluster(deviceName: String = connectedDeviceName): Boolean {
         if (activeProtocolStrategy == BleProtocolSafety.BleProtocolStrategy.NEW_TFT_MODERN) return true
-        val appSettings = com.pulsarnav.app.data.AppSettings.getInstance(context)
         return BleProtocolSafety.isTftCluster(
             deviceName = deviceName,
             selectedModelId = appSettings.selectedModelId,
@@ -1997,7 +2003,6 @@ class BajajBleManager private constructor(private val context: Context) {
         }
         val target = generalCharacteristic ?: return
 
-        val appSettings = com.pulsarnav.app.data.AppSettings.getInstance(context)
         val isTrueTftHardware = mediaInfoCharacteristic != null || playlistInfoCharacteristic != null ||
             favContactsCharacteristic != null || recentCallsCharacteristic != null
         val isTftResolved = activeProtocolStrategy == BleProtocolSafety.BleProtocolStrategy.NEW_TFT_MODERN &&

@@ -57,6 +57,9 @@ class NavigationHubController(
     private val isNotificationAccessGranted: () -> Boolean,
     private val onLaunchGoogleMapsRide: () -> Unit,
     private val onLaunchNavigationDestination: (String) -> Unit,
+    private val onStartScreenMirrorRoute: (String?) -> Unit,
+    private val onRefreshPrimaryModeButtons: () -> Unit,
+    private val onStartTftMirror: () -> Unit,
     private val onConsoleTypeChanged: () -> Unit,
     private val onHaptic: () -> Unit,
     private val onFeedback: (String, Boolean) -> Unit
@@ -333,10 +336,54 @@ class NavigationHubController(
 
     fun showNavigationHubBottomSheet(initialInput: String? = null, autoStart: Boolean = false) {
         val mapEngine = TftNavigationMapEngine.getInstance(activity)
+        mapEngine.startLocationTracking()
         val dialog = BottomSheetDialog(activity, R.style.ObsidianBottomSheetDialog)
         dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         val sheetBinding = BottomSheetNavigationHubBinding.inflate(LayoutInflater.from(activity))
         dialog.setContentView(sheetBinding.root)
+
+        val theme = themeProvider()
+        val dp = { v: Int -> CockpitThemeApplier.dpToPx(activity, v) }
+        sheetBinding.layoutNavHubRoot.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            val r = dp(24).toFloat()
+            cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+            setColor(theme.surfaceColor)
+            setStroke(dp(1), theme.cardBorderColor)
+        }
+        sheetBinding.ivNavHubIcon.apply {
+            backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
+            imageTintList = ColorStateList.valueOf(theme.accentColor)
+        }
+        sheetBinding.layoutNavSearchBox.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(14).toFloat()
+            setColor(theme.cardColor)
+            setStroke(dp(1), theme.cardBorderColor)
+        }
+        sheetBinding.etNavDestination.setTextColor(theme.textPrimaryColor)
+        sheetBinding.etNavDestination.setHintTextColor(theme.textSecondaryColor)
+        sheetBinding.cardNavPreview.setCardBackgroundColor(theme.cardColor)
+        sheetBinding.cardNavPreview.strokeColor = theme.cardBorderColor
+        sheetBinding.btnStartTftRoute.apply {
+            backgroundTintList = ColorStateList.valueOf(theme.primaryColor)
+            setTextColor(theme.onPrimaryColor)
+            iconTint = ColorStateList.valueOf(theme.onPrimaryColor)
+        }
+        sheetBinding.btnLaunchGoogleMaps.apply {
+            strokeColor = ColorStateList.valueOf(theme.cardBorderColor)
+            setTextColor(theme.textPrimaryColor)
+            iconTint = ColorStateList.valueOf(theme.textSecondaryColor)
+        }
+        sheetBinding.btnStartScreenMirrorRoute.apply {
+            strokeColor = ColorStateList.valueOf(theme.cardBorderColor)
+            setTextColor(theme.textSecondaryColor)
+            iconTint = ColorStateList.valueOf(theme.textSecondaryColor)
+        }
+        sheetBinding.btnStopTftRoute.apply {
+            strokeColor = ColorStateList.valueOf(theme.borderColor)
+            setTextColor(theme.accentColor)
+        }
 
         val bikeName = VehicleCatalog.getLocalizedBikeName(
             appSettings.getActiveBikeProfile(),
@@ -344,13 +391,15 @@ class NavigationHubController(
         )
         val tftEnabled = isTftUiEnabled()
         if (tftEnabled) {
-            sheetBinding.tvNavHubTitle.text = "TFT Motorcycle Navigation"
-            sheetBinding.tvNavHubSubtitle.text = "$bikeName 800×480 Live Map & Cluster TBT"
+            sheetBinding.tvNavHubTitle.text = "Open TFT Map & Navigation"
+            sheetBinding.tvNavHubSubtitle.text = "1) Bluetooth • 2) $bikeName TFT Map (Default) • 3) Screen Mirror"
             sheetBinding.btnStartTftRoute.visibility = View.VISIBLE
+            sheetBinding.btnStartScreenMirrorRoute.visibility = View.VISIBLE
         } else {
             sheetBinding.tvNavHubTitle.text = "Motorcycle Navigation"
             sheetBinding.tvNavHubSubtitle.text = "$bikeName Turn-by-Turn & Quick Destinations"
             sheetBinding.btnStartTftRoute.visibility = View.GONE
+            sheetBinding.btnStartScreenMirrorRoute.visibility = View.GONE
             sheetBinding.btnLaunchGoogleMaps.text = if (appSettings.preferredNavApp == AppSettings.NAV_APP_WAZE) {
                 "Start Waze Navigation"
             } else {
@@ -397,10 +446,14 @@ class NavigationHubController(
             sheetBinding.btnStopTftRoute.visibility = View.GONE
 
             val wifiMgr = TftWifiMirrorManager.getInstance(activity)
+            appSettings.primaryNavMode = AppSettings.NAV_MODE_TFT_MAP
+            appSettings.tftMirrorMode = AppSettings.TFT_MODE_LIVE_MAP
+            onRefreshPrimaryModeButtons()
             BikeBleForegroundService.startForLocationNavigation(activity)
             if (wifiMgr.mirrorState.value.status == TftMirrorStatus.IDLE) {
-                appSettings.tftMirrorMode = AppSettings.TFT_MODE_LIVE_MAP
-                if (isAccountTabVisible.value || isFullscreenShowing()) {
+                if (com.pulsarnav.app.ble.BajajBleManager.getInstance(activity).isConnectedToTftCluster() && isWifiEnabled()) {
+                    onStartTftMirror()
+                } else if (isAccountTabVisible.value || isFullscreenShowing()) {
                     wifiMgr.startLocalDebugPreview()
                 }
             }
@@ -437,7 +490,6 @@ class NavigationHubController(
         }
 
         fun refreshRecentList() {
-            val dp = { v: Int -> CockpitThemeApplier.dpToPx(activity, v) }
             sheetBinding.layoutRecentList.removeAllViews()
             val recents = TftMapMathAndParser.parseRecentDests(appSettings.navV2RecentDestsJson)
             if (recents.isEmpty()) {
@@ -546,6 +598,8 @@ class NavigationHubController(
 
         sheetBinding.btnStartTftRoute.setOnClickListener {
             onHaptic()
+            appSettings.primaryNavMode = AppSettings.NAV_MODE_TFT_MAP
+            onRefreshPrimaryModeButtons()
             performStartRoute(sheetBinding.etNavDestination.text.toString())
         }
 
@@ -557,6 +611,9 @@ class NavigationHubController(
         }
 
         sheetBinding.btnLaunchGoogleMaps.setOnClickListener {
+            onHaptic()
+            appSettings.primaryNavMode = AppSettings.NAV_MODE_BLUETOOTH
+            onRefreshPrimaryModeButtons()
             val q = sheetBinding.etNavDestination.text.toString().trim()
             if (q.isNotBlank()) {
                 onLaunchNavigationDestination(q)
@@ -565,6 +622,13 @@ class NavigationHubController(
                 onLaunchGoogleMapsRide()
                 dialog.dismiss()
             }
+        }
+
+        sheetBinding.btnStartScreenMirrorRoute.setOnClickListener {
+            onHaptic()
+            val q = sheetBinding.etNavDestination.text.toString().trim().ifBlank { null }
+            dialog.dismiss()
+            onStartScreenMirrorRoute(q)
         }
 
         sheetBinding.btnStopTftRoute.setOnClickListener {

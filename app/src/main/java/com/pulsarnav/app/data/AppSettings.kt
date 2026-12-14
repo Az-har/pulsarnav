@@ -82,9 +82,12 @@ class AppSettings(context: Context) {
         const val KEY_TFT_WIFI_VIN = "tft_wifi_vin"
         const val KEY_TFT_WIFI_PASSPHRASE = "tft_wifi_passphrase"
         const val KEY_TFT_MIRROR_MODE = "tft_mirror_mode"
+        const val KEY_PRIMARY_NAV_MODE = "primary_nav_mode"
         const val KEY_TFT_CAST_LAYOUT = "tft_cast_layout"
+        const val KEY_TFT_CAST_LAYOUT_V2 = "tft_cast_layout_v2"
         const val KEY_TFT_CAST_AUTO_OPEN_MAPS = "tft_cast_auto_open_maps"
         const val KEY_TFT_CAST_ALIGN_LEFT = "tft_cast_align_left"
+        const val KEY_TFT_CAST_ALIGN_LEFT_V2 = "tft_cast_align_left_v2"
         const val KEY_TFT_CAST_FORCE_LANDSCAPE = "tft_cast_force_landscape_v2"
         const val KEY_TFT_MAP_ZOOM = "tft_map_zoom"
         const val KEY_TFT_MAP_HEADING_UP = "tft_map_heading_up"
@@ -95,6 +98,14 @@ class AppSettings(context: Context) {
         const val CLUSTER_CONSOLE_AUTO = "auto"
         const val CLUSTER_CONSOLE_TFT = "tft"
         const val CLUSTER_CONSOLE_LCD = "lcd"
+
+        // Ordered map & display priority modes:
+        // 1) Bluetooth Mapping (BLE TBT + GMap/HUD)
+        // 2) TFT Mapping (Primary/Default: Open TFT Map 800x480)
+        // 3) Screen Mirroring (Last option: Live Google Maps Screen Cast)
+        const val NAV_MODE_BLUETOOTH = "bluetooth_map"
+        const val NAV_MODE_TFT_MAP = "tft_map"
+        const val NAV_MODE_SCREEN_MIRROR = "screen_mirror"
 
         const val TFT_MODE_LIVE_MAP = "live_map"
         const val TFT_MODE_HUD = "cockpit_hud"
@@ -641,18 +652,32 @@ class AppSettings(context: Context) {
             prefs.edit().putString(KEY_TFT_MIRROR_MODE, normalized).apply()
         }
 
-    var tftCastLayoutMode: String
-        get() = when (getSafeString(KEY_TFT_CAST_LAYOUT, CAST_LAYOUT_FIT)) {
-            CAST_LAYOUT_FILL -> CAST_LAYOUT_FILL
-            CAST_LAYOUT_ROT90 -> CAST_LAYOUT_ROT90
-            else -> CAST_LAYOUT_FIT
+    var primaryNavMode: String
+        get() = when (getSafeString(KEY_PRIMARY_NAV_MODE, NAV_MODE_TFT_MAP)) {
+            NAV_MODE_BLUETOOTH -> NAV_MODE_BLUETOOTH
+            NAV_MODE_SCREEN_MIRROR -> NAV_MODE_SCREEN_MIRROR
+            else -> NAV_MODE_TFT_MAP
         }
         set(value) {
             val normalized = when (value) {
-                CAST_LAYOUT_FILL, CAST_LAYOUT_ROT90 -> value
-                else -> CAST_LAYOUT_FIT
+                NAV_MODE_BLUETOOTH, NAV_MODE_SCREEN_MIRROR -> value
+                else -> NAV_MODE_TFT_MAP
             }
-            prefs.edit().putString(KEY_TFT_CAST_LAYOUT, normalized).apply()
+            prefs.edit().putString(KEY_PRIMARY_NAV_MODE, normalized).apply()
+        }
+
+    var tftCastLayoutMode: String
+        get() = when (getSafeString(KEY_TFT_CAST_LAYOUT_V2, CAST_LAYOUT_FILL)) {
+            CAST_LAYOUT_FIT -> CAST_LAYOUT_FIT
+            CAST_LAYOUT_ROT90 -> CAST_LAYOUT_ROT90
+            else -> CAST_LAYOUT_FILL
+        }
+        set(value) {
+            val normalized = when (value) {
+                CAST_LAYOUT_FIT, CAST_LAYOUT_ROT90 -> value
+                else -> CAST_LAYOUT_FILL
+            }
+            prefs.edit().putString(KEY_TFT_CAST_LAYOUT_V2, normalized).apply()
         }
 
     var isAutoWifiMirrorEnabled: Boolean
@@ -682,9 +707,9 @@ class AppSettings(context: Context) {
         }
 
     var isTftCastAlignLeftEnabled: Boolean
-        get() = getSafeBoolean(KEY_TFT_CAST_ALIGN_LEFT, true)
+        get() = getSafeBoolean(KEY_TFT_CAST_ALIGN_LEFT_V2, false)
         set(value) {
-            prefs.edit().putBoolean(KEY_TFT_CAST_ALIGN_LEFT, value).apply()
+            prefs.edit().putBoolean(KEY_TFT_CAST_ALIGN_LEFT_V2, value).apply()
         }
 
     var isTftCastForceLandscapeEnabled: Boolean

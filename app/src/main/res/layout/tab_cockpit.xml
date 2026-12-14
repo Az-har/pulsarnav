@@ -98,6 +98,7 @@
                                 android:id="@+id/tvProjectedRange"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
+                                android:fontFeatureSettings="tnum"
                                 android:letterSpacing="-0.03"
                                 android:text="@string/placeholder_dash"
                                 android:textColor="@color/text_primary"
@@ -166,6 +167,7 @@
                                 android:id="@+id/tvHomeOdometer"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
+                                android:fontFeatureSettings="tnum"
                                 android:letterSpacing="-0.02"
                                 android:text="0.0"
                                 android:textColor="@color/text_primary"
@@ -275,12 +277,20 @@
                     android:gravity="center_vertical"
                     android:orientation="horizontal">
 
-                    <View
-                        android:id="@+id/viewStatusDot"
-                        android:layout_width="14dp"
-                        android:layout_height="14dp"
-                        android:background="@drawable/circle_dot"
-                        android:backgroundTint="@color/status_disconnected" />
+                    <FrameLayout
+                        android:layout_width="42dp"
+                        android:layout_height="42dp"
+                        android:background="@drawable/rounded_box"
+                        android:tag="connection_icon_badge">
+
+                        <ImageView
+                            android:layout_width="22dp"
+                            android:layout_height="22dp"
+                            android:layout_gravity="center"
+                            android:src="@drawable/ic_motorcycle"
+                            android:tag="connection_icon_img"
+                            app:tint="@color/wine_red_light" />
+                    </FrameLayout>
 
                     <LinearLayout
                         android:layout_width="0dp"
@@ -289,15 +299,30 @@
                         android:layout_weight="1"
                         android:orientation="vertical">
 
-                        <TextView
-                            android:id="@+id/tvConnectionStatus"
+                        <LinearLayout
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:letterSpacing="-0.01"
-                            android:text="Disconnected"
-                            android:textColor="@color/text_primary"
-                            android:textSize="16sp"
-                            android:textStyle="bold" />
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <View
+                                android:id="@+id/viewStatusDot"
+                                android:layout_width="9dp"
+                                android:layout_height="9dp"
+                                android:layout_marginEnd="7dp"
+                                android:background="@drawable/circle_dot"
+                                android:backgroundTint="@color/status_disconnected" />
+
+                            <TextView
+                                android:id="@+id/tvConnectionStatus"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:letterSpacing="-0.01"
+                                android:text="Disconnected"
+                                android:textColor="@color/text_primary"
+                                android:textSize="16sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
 
                         <TextView
                             android:id="@+id/tvSubStatus"
@@ -376,7 +401,7 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="@string/title_tft_wifi_mirror"
+                            android:text="Cluster Map &amp; Display Mode"
                             android:textColor="@color/text_primary"
                             android:textSize="15sp"
                             android:textStyle="bold" />
@@ -386,7 +411,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="2dp"
-                            android:text="@string/status_idle"
+                            android:text="Default: Open TFT Map (800×480)"
                             android:textColor="@color/text_tertiary"
                             android:textSize="11sp" />
                     </LinearLayout>
@@ -395,7 +420,7 @@
                         android:id="@+id/btnConfigureTftWifi"
                         style="@style/Widget.PulsarNav.CardHeaderButton"
                         android:layout_width="wrap_content"
-                        android:text="@string/action_config"
+                        android:text="Wi-Fi Config"
                         android:textColor="@color/text_secondary" />
                 </LinearLayout>
 
@@ -415,7 +440,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
-                    android:text="Stream maps-only 800×480 Live Map (works locked) or Cast Google Maps."
+                    android:text="1) Bluetooth Mapping • 2) TFT Mapping (Default) • 3) Screen Mirroring"
                     android:textColor="@color/text_secondary"
                     android:textSize="11sp" />
 
@@ -423,35 +448,71 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="12dp"
-                    android:orientation="horizontal">
+                    android:orientation="vertical">
 
+                    <!-- 1) Bluetooth Mapping (BLE TBT + Google Maps / HUD) -->
                     <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnToggleTftHudMirror"
-                        android:layout_width="0dp"
+                        android:id="@+id/btnModeBluetoothMap"
+                        android:layout_width="match_parent"
                         android:layout_height="@dimen/btn_height_secondary"
-                        android:layout_marginEnd="6dp"
-                        android:layout_weight="1"
-                        android:backgroundTint="@color/wine_red"
-                        android:text="HUD Mirror\n(Screen Off)"
-                        android:lines="2"
-                        android:textColor="@color/on_primary"
-                        android:textSize="11sp"
-                        android:textStyle="bold"
-                        app:cornerRadius="@dimen/btn_corner_radius" />
-
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnCastLiveScreen"
-                        android:layout_width="0dp"
-                        android:layout_height="@dimen/btn_height_secondary"
-                        android:layout_marginStart="6dp"
-                        android:layout_weight="1"
                         android:backgroundTint="@color/surface_elevated"
-                        android:text="Cast Maps\n(Google Maps)"
-                        android:lines="2"
+                        android:gravity="center_vertical|start"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:paddingHorizontal="14dp"
+                        android:text="1) Bluetooth Mapping  •  Google Maps BLE TBT"
                         android:textColor="@color/text_primary"
-                        android:textSize="11sp"
+                        android:textSize="12.5sp"
                         android:textStyle="bold"
                         app:cornerRadius="@dimen/btn_corner_radius"
+                        app:icon="@drawable/ic_navigation"
+                        app:iconGravity="textStart"
+                        app:iconPadding="10dp"
+                        app:iconSize="18dp"
+                        app:strokeColor="@color/surface_border"
+                        app:strokeWidth="1dp" />
+
+                    <!-- 2) TFT Mapping (Primary Default: Open TFT Map 800x480) -->
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnToggleTftHudMirror"
+                        android:layout_width="match_parent"
+                        android:layout_height="@dimen/btn_height_primary"
+                        android:layout_marginTop="8dp"
+                        android:backgroundTint="@color/wine_red"
+                        android:gravity="center_vertical|start"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:paddingHorizontal="14dp"
+                        android:text="2) TFT Mapping (Default)  •  Open TFT Map"
+                        android:textColor="@color/on_primary"
+                        android:textSize="13sp"
+                        android:textStyle="bold"
+                        app:cornerRadius="@dimen/btn_corner_radius"
+                        app:icon="@drawable/ic_motorcycle"
+                        app:iconGravity="textStart"
+                        app:iconPadding="10dp"
+                        app:iconSize="20dp" />
+
+                    <!-- 3) Screen Mirroring (Last Option: Google Maps Cast First) -->
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnCastLiveScreen"
+                        android:layout_width="match_parent"
+                        android:layout_height="@dimen/btn_height_secondary"
+                        android:layout_marginTop="8dp"
+                        android:backgroundTint="@color/surface_elevated"
+                        android:gravity="center_vertical|start"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:paddingHorizontal="14dp"
+                        android:text="3) Screen Mirroring  •  Google Maps Cast"
+                        android:textColor="@color/text_primary"
+                        android:textSize="12.5sp"
+                        android:textStyle="bold"
+                        app:cornerRadius="@dimen/btn_corner_radius"
+                        app:icon="@drawable/ic_cockpit"
+                        app:iconGravity="textStart"
+                        app:iconPadding="10dp"
+                        app:iconSize="18dp"
                         app:strokeColor="@color/surface_border"
                         app:strokeWidth="1dp" />
                 </LinearLayout>
@@ -617,23 +678,39 @@
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnActiveNavReroute"
-                        style="@style/Widget.MaterialComponents.Button.TextButton"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
                         android:layout_width="wrap_content"
                         android:layout_height="36dp"
+                        android:minHeight="36dp"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:paddingHorizontal="14dp"
                         android:text="Reroute"
                         android:textColor="@color/text_secondary"
-                        android:textSize="12sp" />
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        app:cornerRadius="10dp"
+                        app:strokeColor="@color/surface_border"
+                        app:strokeWidth="1dp" />
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnActiveNavStop"
-                        style="@style/Widget.MaterialComponents.Button.TextButton"
+                        style="@style/Widget.Material3.Button.TonalButton"
                         android:layout_width="wrap_content"
                         android:layout_height="36dp"
+                        android:minHeight="36dp"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
                         android:layout_marginStart="8dp"
+                        android:backgroundTint="@color/wine_red_subtle"
+                        android:paddingHorizontal="14dp"
                         android:text="Stop Route"
                         android:textColor="@color/wine_red_light"
                         android:textSize="12sp"
-                        android:textStyle="bold" />
+                        android:textStyle="bold"
+                        app:cornerRadius="10dp"
+                        app:strokeColor="@color/wine_red_border"
+                        app:strokeWidth="1dp" />
                 </LinearLayout>
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
@@ -669,7 +746,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginStart="12dp"
-                    android:text="Find places, routes, fuel stations..."
+                    android:text="Route on Open TFT Map (Default) or GMap..."
                     android:textColor="@color/text_secondary"
                     android:textSize="14sp" />
             </LinearLayout>

@@ -100,7 +100,8 @@ object CockpitThemeApplier {
         appSettings: AppSettings,
         isBleConnected: Boolean,
         setCustomHexSafely: (String) -> Unit,
-        onUpdateDebugFilterChips: () -> Unit
+        onUpdateDebugFilterChips: () -> Unit,
+        onRefreshPrimaryModeButtons: () -> Unit = {}
     ) {
         val cockpit = binding.tabCockpit
         val fuel = binding.tabFuel
@@ -116,7 +117,11 @@ object CockpitThemeApplier {
         support.root.setBackgroundColor(theme.backgroundColor)
         account.root.setBackgroundColor(theme.backgroundColor)
         binding.viewTopDivider.setBackgroundColor(theme.cardBorderColor)
+        binding.rootLayout.findViewWithTag<View>("bottom_divider")?.setBackgroundColor(theme.cardBorderColor)
         binding.tvTopBarTitle.setTextColor(theme.textPrimaryColor)
+        (binding.viewTopConnectionDot.parent as? View)?.let { pill ->
+            applyRoundedSurfaceBox(context, pill, theme.cardColor, theme.cardBorderColor, 100)
+        }
 
         // 2. Appearance Mode Buttons
         val activeBtn = if (theme.isLight) account.btnModeLight else account.btnModeDark
@@ -293,6 +298,11 @@ object CockpitThemeApplier {
             setColor(if (theme.isLight) Color.parseColor("#FFFFFF") else Color.parseColor("#222128"))
             setStroke(dpToPx(context, 1), theme.cardBorderColor)
         }
+        cockpit.cardConnection.findViewWithTag<View>("connection_icon_badge")?.let { badge ->
+            applyRoundedSurfaceBox(context, badge, theme.subtleColor, theme.borderColor, 12)
+        }
+        cockpit.cardConnection.findViewWithTag<android.widget.ImageView>("connection_icon_img")?.imageTintList =
+            ColorStateList.valueOf(theme.accentColor)
         cockpit.tvConnectionStatus.setTextColor(theme.textPrimaryColor)
         cockpit.tvSubStatus.setTextColor(theme.textSecondaryColor)
 
@@ -302,14 +312,18 @@ object CockpitThemeApplier {
         cockpit.tvActiveNavTripSummary.setTextColor(theme.textSecondaryColor)
         cockpit.tvActiveNavStatusBadge.setTextColor(theme.accentColor)
         cockpit.tvActiveNavStatusBadge.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
+        cockpit.btnActiveNavReroute.strokeColor = ColorStateList.valueOf(theme.cardBorderColor)
         cockpit.btnActiveNavReroute.setTextColor(theme.textSecondaryColor)
-        cockpit.btnActiveNavStop.setTextColor(theme.primaryColor)
+        cockpit.btnActiveNavStop.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
+        cockpit.btnActiveNavStop.strokeColor = ColorStateList.valueOf(theme.borderColor)
+        cockpit.btnActiveNavStop.setTextColor(theme.accentColor)
 
         cockpit.btnEmergencyHospitals.strokeColor = ColorStateList.valueOf(theme.borderColor)
         styleSubtleOutlinedButton(cockpit.btnEmergencyAmbulance, theme)
         cockpit.tvBloodGroupBadge.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
         cockpit.tvBloodGroupBadge.setTextColor(theme.accentColor)
         cockpit.tvEditMedicalLink.setTextColor(theme.accentColor)
+        applyRoundedSurfaceBox(context, cockpit.layoutEmergencyRiderInfo, theme.surfaceColor, theme.cardBorderColor, 12)
 
         stylePrimaryFilledButton(cockpit.btnEnableNotificationAccess, theme)
         cockpit.cardNotificationPermissionBanner.strokeColor = theme.cardBorderColor
@@ -322,8 +336,7 @@ object CockpitThemeApplier {
         }
 
         styleSubtleOutlinedButton(cockpit.btnConfigureTftWifi, theme)
-        stylePrimaryFilledButton(cockpit.btnToggleTftHudMirror, theme)
-        styleSubtleOutlinedButton(cockpit.btnCastLiveScreen, theme)
+        onRefreshPrimaryModeButtons()
 
         cockpit.tvHomeOdometer.setTextColor(theme.accentColor)
         cockpit.tvHomeMileage.setTextColor(theme.accentColor)

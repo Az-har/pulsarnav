@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.3.21] - 2026-12-14
+
+### Fixed & Improved
+- **Open TFT Map Heading & Screen-Off Stability (`TftNavigationMapEngine.kt`, `TftWifiMirrorManager.kt`, `TftNavigationMapEngineTest.kt`)**:
+  - Dedicated background GPS `HandlerThread` + `LocationListener` with lock-proof WakeLock/WifiLock handling during active TFT Wi-Fi mirroring, explicit `"0 m"` turn arrival formatting, and dual OSRM/Nominatim cellular routing fallback.
+  - Anchor-based heading resolution (`resolveHeadingUpdate`) so the bike cursor and Heading-Up rotation follow real travel direction even when raw GPS fixes report `bearing = 0f` or omit speed/bearing, backed by unit tests.
+- **Ordered 3-Tier Map Mode & Google Maps Screen-First Fluid Cast (`tab_cockpit.xml`, `bottom_sheet_navigation_hub.xml`, `NavigationHubController.kt`, `MainActivity.kt`, `TftCockpitDisplayController.kt`, `TftWifiProtocol.kt`, `AppSettings.kt`)**:
+  - Made Open TFT Map the primary default mode and ordered map options consistently as **1) Bluetooth Mapping -> 2) TFT Mapping (Default) -> 3) Screen Mirroring (GMap First)**.
+  - Upgraded Screen Mirroring to request full-display `MediaProjectionConfig.createConfigForDefaultDisplay()`, switch immediately to Google Maps (`150 ms`) with `FLAG_ACTIVITY_REORDER_TO_FRONT`, default cast layout to `fill` (`alignLeft = false`), and stream via triple-buffered `ImageReader` (`40 ms` cadence).
+- **UI Overhaul, Battery & Performance (`activity_main.xml`, `CockpitThemeApplier.kt`, `BikeBleForegroundService.kt`, `BajajBleManager.kt`, `PhoneTelemetryManager.kt`, `FuelLogManager.kt`, `ManeuverMatcher.kt`)**:
+  - Replaced unconditional 12-hour service `PARTIAL_WAKE_LOCK` with state-driven `updateWakeLock()`, switched background BLE auto-connect scanning to `SCAN_MODE_BALANCED`, removed `PhoneTelemetryManager`'s redundant 20 s Main-Looper wake timer, cached `AppSettings`, precompiled regexes/date formatters, and daemonized background executors.
+  - Added header status pill, cockpit bike icon badge, tabular metric numerals (`tnum`), bottom navigation divider, consistent Material 3 buttons, and Light/Dark contrast fixes on `item_device.xml` and `layoutEmergencyRiderInfo`.
+
+---
+
 ## [1.3.19] - 2026-11-27
 
 ### Added

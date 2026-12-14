@@ -396,7 +396,7 @@
         </LinearLayout>
     </com.google.android.material.card.MaterialCardView>
 
-    <!-- Main Navigation Action Buttons -->
+    <!-- Main Navigation Action Buttons: 1) Bluetooth, 2) TFT (Default), 3) Screen Mirroring -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -404,11 +404,33 @@
         android:orientation="vertical">
 
         <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnLaunchGoogleMaps"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="match_parent"
+            android:layout_height="@dimen/btn_height_secondary"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:text="1) Bluetooth Mapping — Google Maps (BLE TBT)"
+            android:textColor="@color/text_primary"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            app:cornerRadius="@dimen/btn_corner_radius"
+            app:icon="@drawable/ic_navigation"
+            app:iconGravity="textStart"
+            app:iconPadding="8dp"
+            app:iconSize="18dp"
+            app:iconTint="@color/text_secondary"
+            app:strokeColor="@color/surface_border" />
+
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/btnStartTftRoute"
             android:layout_width="match_parent"
             android:layout_height="@dimen/btn_height_primary"
+            android:layout_marginTop="8dp"
             android:backgroundTint="@color/wine_red"
-            android:text="Route on TFT Cluster (Live Map)"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:text="2) TFT Mapping (Default) — Open TFT Map"
             android:textColor="@color/on_primary"
             android:textSize="14sp"
             android:textStyle="bold"
@@ -416,41 +438,44 @@
             app:icon="@drawable/ic_motorcycle"
             app:iconGravity="textStart"
             app:iconPadding="8dp"
+            app:iconSize="20dp"
             app:iconTint="@color/on_primary" />
 
-        <LinearLayout
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnStartScreenMirrorRoute"
+            style="@style/Widget.Material3.Button.OutlinedButton"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
+            android:layout_height="@dimen/btn_height_secondary"
             android:layout_marginTop="8dp"
-            android:orientation="horizontal">
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:text="3) Screen Mirroring — Google Maps Cast (GMap First)"
+            android:textColor="@color/text_secondary"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            app:cornerRadius="@dimen/btn_corner_radius"
+            app:icon="@drawable/ic_cockpit"
+            app:iconGravity="textStart"
+            app:iconPadding="8dp"
+            app:iconSize="18dp"
+            app:iconTint="@color/text_secondary"
+            app:strokeColor="@color/surface_border" />
 
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnLaunchGoogleMaps"
-                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                android:layout_width="0dp"
-                android:layout_height="@dimen/btn_height_secondary"
-                android:layout_marginEnd="6dp"
-                android:layout_weight="1"
-                android:text="Open in Maps"
-                android:textColor="@color/text_primary"
-                android:textSize="13sp"
-                app:cornerRadius="@dimen/btn_corner_radius"
-                app:strokeColor="@color/surface_border" />
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnStopTftRoute"
-                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                android:layout_width="0dp"
-                android:layout_height="@dimen/btn_height_secondary"
-                android:layout_marginStart="6dp"
-                android:layout_weight="1"
-                android:text="Stop Route"
-                android:textColor="@color/wine_red_light"
-                android:textSize="13sp"
-                android:visibility="gone"
-                app:cornerRadius="@dimen/btn_corner_radius"
-                app:strokeColor="@color/wine_red" />
-        </LinearLayout>
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnStopTftRoute"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:layout_marginTop="8dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:text="Stop Active TFT Route"
+            android:textColor="@color/wine_red_light"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            android:visibility="gone"
+            app:cornerRadius="@dimen/btn_corner_radius"
+            app:strokeColor="@color/wine_red" />
     </LinearLayout>
 
     <!-- Recent Trips Header & List -->

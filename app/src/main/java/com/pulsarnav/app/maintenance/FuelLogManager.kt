@@ -7,10 +7,31 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.UUID
+
+private object FuelDateFormatter {
+    @Volatile
+    private var cachedLocale: Locale? = null
+    @Volatile
+    private var cachedFormatter: DateTimeFormatter? = null
+
+    fun format(timestampMs: Long): String {
+        val locale = Locale.getDefault()
+        val fmt = if (locale == cachedLocale && cachedFormatter != null) {
+            cachedFormatter!!
+        } else {
+            DateTimeFormatter.ofPattern("dd MMM yyyy", locale).also {
+                cachedFormatter = it
+                cachedLocale = locale
+            }
+        }
+        return Instant.ofEpochMilli(timestampMs).atZone(ZoneId.systemDefault()).format(fmt)
+    }
+}
 
 data class FuelEntry(
     val id: String,
@@ -22,7 +43,7 @@ data class FuelEntry(
     val isFullTank: Boolean = true
 ) {
     val formattedDate: String
-        get() = SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date(timestampMs))
+        get() = FuelDateFormatter.format(timestampMs)
 }
 
 data class FuelStats(

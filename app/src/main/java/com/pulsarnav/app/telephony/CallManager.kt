@@ -53,7 +53,9 @@ class CallManager private constructor(private val context: Context) {
     val callInfo: StateFlow<ActiveCallInfo> = _callInfo
 
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
-    private val lookupExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val lookupExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "call-contact-lookup").apply { isDaemon = true }
+    }
     private val stateLock = Any()
 
     private var wasRinging = false

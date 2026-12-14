@@ -133,7 +133,7 @@ class TftCockpitDisplayController(
     private var cachedBoundsSrcH = 0
     private var cachedBoundsAgeFrames = 0
     private val castMatrix = Matrix()
-    private val castFilterPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val castFilterPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
     private class FastByteArrayOutputStream(capacity: Int) : ByteArrayOutputStream(capacity) {
         val rawBuffer: ByteArray get() = buf
     }
@@ -259,7 +259,7 @@ class TftCockpitDisplayController(
                 activeSource = TftMirrorSource.LIVE_SCREEN_CAST
                 running = true
                 stoppedByProjectionCallback = false
-                currentQuality = TftWifiProtocol.UDP_DEFAULT_JPEG_QUALITY
+                currentQuality = TftWifiProtocol.UDP_CAST_INITIAL_JPEG_QUALITY
                 lastCaptureTimestampMs = 0L
 
                 val thread = HandlerThread("TftImageReader").apply { start() }
@@ -335,7 +335,7 @@ class TftCockpitDisplayController(
     }
 
     private fun createCastImageReader(size: IntSize, handler: Handler): ImageReader {
-        return ImageReader.newInstance(size.width, size.height, PixelFormat.RGBA_8888, 2).also { ir ->
+        return ImageReader.newInstance(size.width, size.height, PixelFormat.RGBA_8888, 3).also { ir ->
             ir.setOnImageAvailableListener({ reader ->
                 processCastImage(reader)
             }, handler)
@@ -592,7 +592,7 @@ class TftCockpitDisplayController(
                 val boundsNeedRefresh = cachedBoundsRect == null ||
                     cachedBoundsSrcW != srcW ||
                     cachedBoundsSrcH != srcH ||
-                    cachedBoundsAgeFrames >= 15
+                    cachedBoundsAgeFrames >= 60
                 val contentBounds = if (boundsNeedRefresh) {
                     cachedBoundsSrcW = srcW
                     cachedBoundsSrcH = srcH
@@ -1106,7 +1106,10 @@ class TftCockpitDisplayController(
         }
 
         private fun formatDistanceShort(meters: Int, rawText: String): String {
-            if (meters <= 0) return rawText.ifBlank { "--" }
+            if (meters <= 0) {
+                if (rawText.isNotBlank() && rawText != "0 m" && rawText != "0m") return rawText
+                return "NOW"
+            }
             return if (meters >= 1000) {
                 val tenths = meters / 100
                 "${tenths / 10}.${tenths % 10} km"

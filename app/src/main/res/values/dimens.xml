@@ -14,8 +14,8 @@
     <dimen name="screen_padding_bottom">24dp</dimen>
 
     <!-- Card Uniform Metrics -->
-    <dimen name="card_corner_radius">16dp</dimen>
-    <dimen name="card_corner_radius_small">12dp</dimen>
+    <dimen name="card_corner_radius">18dp</dimen>
+    <dimen name="card_corner_radius_small">14dp</dimen>
     <dimen name="card_stroke_width">1dp</dimen>
     <dimen name="card_padding">16dp</dimen>
     <dimen name="card_margin_bottom">12dp</dimen>
@@ -25,7 +25,7 @@
     <dimen name="btn_height_secondary">48dp</dimen>
     <dimen name="btn_height_compact">40dp</dimen>
     <dimen name="btn_height_card_header">36dp</dimen>
-    <dimen name="btn_corner_radius">12dp</dimen>
-    <dimen name="btn_corner_radius_compact">8dp</dimen>
+    <dimen name="btn_corner_radius">14dp</dimen>
+    <dimen name="btn_corner_radius_compact">10dp</dimen>
     <dimen name="btn_corner_radius_pill">18dp</dimen>
 </resources>

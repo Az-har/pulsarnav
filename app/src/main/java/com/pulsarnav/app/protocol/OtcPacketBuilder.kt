@@ -91,6 +91,7 @@ object OtcPacketBuilder {
     private val heartbeatCounter = AtomicInteger(0)
     private val COMBINING_MARKS_REGEX = Regex("\\p{InCombiningDiacriticalMarks}+")
     private val NON_PRINTABLE_ASCII_REGEX = Regex("[^\\x20-\\x7E]")
+    private val UNASSIGNED_UNICODE_REGEX = Regex("[\\p{Cn}]")
     private val HEX_CHARS = "0123456789ABCDEF".toCharArray()
 
     private fun nextHeartbeatByte(): Byte =
@@ -666,7 +667,7 @@ object OtcPacketBuilder {
 
     private fun sanitizeUnicodeForCluster(input: String?): String {
         if (input.isNullOrBlank()) return ""
-        return input.replace(Regex("[\\p{Cn}]"), "").trim()
+        return input.replace(UNASSIGNED_UNICODE_REGEX, "").trim()
     }
 
     /**
