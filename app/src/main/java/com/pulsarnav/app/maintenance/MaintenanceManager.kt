@@ -286,8 +286,27 @@ class MaintenanceManager private constructor(private val context: Context) {
         val currentOdo = MaintenanceMath.parseDecimal(prefs.getString(KEY_ODO, "0.0")) ?: 0.0
         val newOdo = currentOdo + km
         prefs.edit().putString(KEY_ODO, MaintenanceMath.formatDecimal(newOdo)).apply()
+        decayFuelAfterDistance(km)
         _status.value = computeStatus()
         checkAndSendMaintenanceReminders()
+    }
+
+    private fun decayFuelAfterDistance(km: Double) {
+        if (km <= 0.0) return
+        val settings = AppSettings(context)
+        val currentLiters = settings.fuelLevelLiters
+        if (currentLiters <= 0f) return
+        val model = settings.getActiveBikeProfile()
+        val avgMileage = FuelLogManager.getInstance(context).stats.value.averageKmpl
+        val decayed = FuelEconomyCalculator.computeFuelDecayAfterDistance(
+            currentLiters = currentLiters,
+            distanceKm = km,
+            tankCapacityLiters = model.tankCapacityLiters,
+            avgKmpl = avgMileage
+        )
+        settings.fuelLevelLiters = decayed.newLiters
+        settings.fuelLevelPercent = decayed.newPercent
+        settings.projectedDteKm = decayed.newDteKm
     }
 
     fun setOdometer(newOdo: Double) {

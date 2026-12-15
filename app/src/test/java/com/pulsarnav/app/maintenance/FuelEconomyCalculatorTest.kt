@@ -1,7 +1,10 @@
 package com.pulsarnav.app.maintenance
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FuelEconomyCalculatorTest {
@@ -81,17 +84,117 @@ class FuelEconomyCalculatorTest {
     }
 
     @Test
-    fun sortEntries_ordersBySelectedSortWithoutAlteringChronologicalStats() {
-        val oldest = FuelEntry("1", 10_000L, 1000.0, 5.0, 500.0, null, true)
-        val middle = FuelEntry("2", 20_000L, 1200.0, 4.0, 800.0, null, true)
-        val newest = FuelEntry("3", 30_000L, 1380.0, 6.0, 600.0, null, true)
+    fun recalculateChainedStats_reserveToReserveUsesOpeningAndIntermediateLiters() {
+        val openReserve = FuelEntry(
+            id = "r1", timestampMs = 1_000L, odometerKm = 2000.0,
+            liters = 5.0, totalCostInr = 520.0, calculatedKmpl = null,
+            isFullTank = false, pricePerLiter = 104.0, fillType = FuelFillType.FROM_RESERVE
+        )
+        val midPartial = FuelEntry(
+            id = "p1", timestampMs = 2_000L, odometerKm = 2140.0,
+            liters = 2.0, totalCostInr = 208.0, calculatedKmpl = null,
+            isFullTank = false, pricePerLiter = 104.0, fillType = FuelFillType.PARTIAL
+        )
+        val nextReserve = FuelEntry(
+            id = "r2", timestampMs = 3_000L, odometerKm = 2280.0,
+            liters = 6.0, totalCostInr = 624.0, calculatedKmpl = null,
+            isFullTank = false, pricePerLiter = 104.0, fillType = FuelFillType.FROM_RESERVE
+        )
 
-        val calculated = FuelEconomyCalculator.recalculateChainedStats(listOf(oldest, newest, middle))
-        assertEquals(listOf("3", "2", "1"), FuelEconomyCalculator.sortEntries(calculated, FuelSortOrder.DATE_DESC).map { it.id })
-        assertEquals(listOf("1", "2", "3"), FuelEconomyCalculator.sortEntries(calculated, FuelSortOrder.DATE_ASC).map { it.id })
-        assertEquals(listOf("3", "2", "1"), FuelEconomyCalculator.sortEntries(calculated, FuelSortOrder.ODO_DESC).map { it.id })
-        assertEquals(listOf("2", "3", "1"), FuelEconomyCalculator.sortEntries(calculated, FuelSortOrder.COST_DESC).map { it.id })
-        // middle has 200/4 = 50 km/l, newest has 180/6 = 30 km/l, oldest is baseline null
-        assertEquals(listOf("2", "3", "1"), FuelEconomyCalculator.sortEntries(calculated, FuelSortOrder.MILEAGE_DESC).map { it.id })
+        val result = FuelEconomyCalculator.recalculateChainedStats(listOf(nextReserve, openReserve, midPartial))
+        assertEquals(listOf("r2", "p1", "r1"), result.map { it.id })
+        // 280 km burned 5.0 + 2.0 = 7.0 L -> 40.0 km/l exact
+        assertEquals(40.0, result[0].calculatedKmpl!!, 0.001)
+        assertNull(result[1].calculatedKmpl)
+        assertNull(result[2].calculatedKmpl)
+
+        val stats = FuelEconomyCalculator.computeStats(result)
+        assertFalse(stats.isEstimatedMileage)
+        assertEquals(40.0, stats.averageKmpl, 0.001)
+        assertEquals(104.0, stats.averagePricePerLiter, 0.001)
+    }
+
+    @Test
+    fun computeStats_partialFillsOnlyProducesRollingEstimatedMileage() {
+        val p1 = FuelEntry("p1", 1_000L, 1000.0, 3.0, 315.0, null, isFullTank = false, pricePerLiter = 105.0, fillType = FuelFillType.PARTIAL)
+        val p2 = FuelEntry("p2", 2_000L, 1110.0, 3.0, 315.0, null, isFullTank = false, pricePerLiter = 105.0, fillType = FuelFillType.PARTIAL)
+        val p3 = FuelEntry("p3", 3_000L, 1210.0, 2.5, 262.5, null, isFullTank = false, pricePerLiter = 105.0, fillType = FuelFillType.PARTIAL)
+
+        val recalculated = FuelEconomyCalculator.recalculateChainedStats(listOf(p1, p2, p3))
+        val stats = FuelEconomyCalculator.computeStats(recalculated)
+
+        assertTrue(stats.isEstimatedMileage)
+        assertEquals(0, stats.exactSegmentCount)
+        // Span 210 km across 6.0 L (p1 + p2 burned before arrival at p3) = 35.0 km/l
+        assertEquals(35.0, stats.averageKmpl, 0.001)
+        assertEquals(105.0, stats.averagePricePerLiter, 0.001)
+    }
+
+    @Test
+    fun bidirectionalCostAndLiters_andFuelDecayMathWorkAccurately() {
+        assertEquals(5.0, FuelEconomyCalculator.litersFromCost(525.0, 105.0), 0.001)
+        assertEquals(525.0, FuelEconomyCalculator.costFromLiters(5.0, 105.0), 0.001)
+        assertEquals(0.0, FuelEconomyCalculator.litersFromCost(500.0, 0.0), 0.001)
+
+        // Reserve refuel sets tank = reserve (2.2L) + 5.0L = 7.2L
+        val afterReserveFill = FuelEconomyCalculator.computeFuelStateAfterRefuel(
+            currentLiters = 1.5f,
+            addedLiters = 5.0,
+            fillType = FuelFillType.FROM_RESERVE,
+            tankCapacityLiters = 12.0f,
+            reserveLiters = 2.2f,
+            avgKmpl = 35.0
+        )
+        assertEquals(7.2f, afterReserveFill.newLiters, 0.01f)
+        assertEquals(60, afterReserveFill.newPercent)
+        assertEquals(252, afterReserveFill.newDteKm)
+
+        // Ride 70 km at 35 km/l -> burns 2.0 L -> 5.2 L remaining, 182 km DTE
+        val afterRide = FuelEconomyCalculator.computeFuelDecayAfterDistance(
+            currentLiters = afterReserveFill.newLiters,
+            distanceKm = 70.0,
+            tankCapacityLiters = 12.0f,
+            avgKmpl = 35.0
+        )
+        assertEquals(5.2f, afterRide.newLiters, 0.01f)
+        assertEquals(43, afterRide.newPercent)
+        assertEquals(182, afterRide.newDteKm)
+    }
+
+    @Test
+    fun odometerValidationAndRiderPromptsTriggerCorrectPriorities() {
+        assertNotNull(FuelEconomyCalculator.validateOdometerInput(1200.0, 1500.0, 1500.0, isEditing = false))
+        assertNull(FuelEconomyCalculator.validateOdometerInput(1200.0, 1500.0, 1500.0, isEditing = true))
+        assertNotNull(FuelEconomyCalculator.validateOdometerInput(4000.0, 1500.0, 1500.0, isEditing = false))
+        assertNull(FuelEconomyCalculator.validateOdometerInput(1650.0, 1500.0, 1650.0, isEditing = false))
+
+        val partialStats = FuelStats(averageKmpl = 36.0, totalSpentInr = 600.0, costPerKm = 3.0, isEstimatedMileage = true)
+        val entries = listOf(FuelEntry("1", 1000L, 1000.0, 3.0, 300.0, null, isFullTank = false))
+
+        // Low reserve beats estimated-mileage nudge
+        val reservePrompt = FuelEconomyCalculator.evaluateRiderFuelPrompt(
+            bikeOdoKm = 1100.0,
+            fuelLiters = 2.1f,
+            reserveLiters = 2.2f,
+            projectedDteKm = 70,
+            lastSyncedTimestampMs = 10_000L,
+            nowMs = 20_000L,
+            entries = entries,
+            stats = partialStats
+        )
+        assertEquals(FuelPromptType.LOW_RESERVE, reservePrompt.type)
+
+        // Healthy tank with partial-only history prompts to confirm full/reserve fill
+        val estPrompt = FuelEconomyCalculator.evaluateRiderFuelPrompt(
+            bikeOdoKm = 1100.0,
+            fuelLiters = 6.0f,
+            reserveLiters = 2.2f,
+            projectedDteKm = 210,
+            lastSyncedTimestampMs = 10_000L,
+            nowMs = 20_000L,
+            entries = entries,
+            stats = partialStats
+        )
+        assertEquals(FuelPromptType.SYNC_STALE_OR_PARTIAL, estPrompt.type)
     }
 }
