@@ -44,6 +44,8 @@ import com.google.android.material.checkbox.MaterialCheckBox
 import kotlin.math.roundToInt
 import com.google.android.material.snackbar.Snackbar
 import com.pulsarnav.app.data.DataVaultManager
+import com.pulsarnav.app.safety.EmergencySosMessenger
+import com.pulsarnav.app.safety.SosDispatchResult
 import com.pulsarnav.app.maintenance.GloveboxDocumentStatus
 import com.pulsarnav.app.maintenance.GloveboxExpiryEvaluator
 import com.pulsarnav.app.maintenance.MaintenanceMath
@@ -210,6 +212,15 @@ class MainActivity : AppCompatActivity() {
         } else {
             showFeedback("Grant Nearby Wi-Fi / Location permission to start TFT Wi-Fi mirroring", isAlert = true)
         }
+    }
+
+    private var pendingSosAction: (() -> Unit)? = null
+    private val sosPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { _ ->
+        val action = pendingSosAction
+        pendingSosAction = null
+        action?.invoke()
     }
 
     private var wasLiveCastActive = false
@@ -3047,10 +3058,18 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    @SuppressLint("InflateParams", "SetTextI18n")
     private fun showEmergencyQuickActionsSheet() {
         val dialog = BottomSheetDialog(this, R.style.ObsidianBottomSheetDialog)
         val sheetView = layoutInflater.inflate(R.layout.bottom_sheet_emergency, null)
+        sheetView.backgroundTintList = ColorStateList.valueOf(currentTheme.backgroundColor)
         dialog.setContentView(sheetView)
+
+        val cardSosSendSms = sheetView.findViewById<MaterialCardView>(R.id.cardSosSendSms)
+        val tvSheetSmsIceTitle = sheetView.findViewById<TextView>(R.id.tvSheetSmsIceTitle)
+        val tvSheetSmsIceSubtitle = sheetView.findViewById<TextView>(R.id.tvSheetSmsIceSubtitle)
+        val btnSheetSendSmsAction = sheetView.findViewById<TextView>(R.id.btnSheetSendSmsAction)
+        val tvSheetSmsPreview = sheetView.findViewById<TextView>(R.id.tvSheetSmsPreview)
 
         val cardSos108 = sheetView.findViewById<MaterialCardView>(R.id.cardSos108)
         val cardSos112 = sheetView.findViewById<MaterialCardView>(R.id.cardSos112)
@@ -3066,14 +3085,37 @@ class MainActivity : AppCompatActivity() {
             card?.setCardBackgroundColor(currentTheme.cardColor)
             card?.strokeColor = currentTheme.cardBorderColor
         }
+        cardSosSendSms?.setCardBackgroundColor(currentTheme.subtleColor)
+        cardSosSendSms?.strokeColor = currentTheme.accentColor
+        btnSheetSendSmsAction?.backgroundTintList = ColorStateList.valueOf(currentTheme.primaryColor)
+        btnSheetSendSmsAction?.setTextColor(currentTheme.onPrimaryColor)
 
+        val country = appSettings.getActiveCountryProfile()
         val icePhone = appSettings.emergencyContactPhone
         val iceName = appSettings.emergencyContactName
-        if (icePhone.isNotBlank() && icePhone != "112") {
+        val hasIce = EmergencySosMessenger.isValidIceRecipient(icePhone, country.sosNumber)
+        if (hasIce) {
             tvSheetIceSubtitle?.text = "$iceName • $icePhone"
         } else {
             tvSheetIceSubtitle?.text = "Tap to configure ICE emergency contact"
         }
+
+        val (sosPreviewText, hasGpsFix) = EmergencySosMessenger.buildSosMessageFromAppState(this, appSettings)
+        val locStatusTag = if (hasGpsFix) "GPS pin ready" else "No GPS fix yet"
+        if (hasIce) {
+            tvSheetSmsIceTitle?.text = "SOS SMS + GPS Pin"
+            tvSheetSmsIceSubtitle?.text = "To $iceName ($icePhone) • $locStatusTag"
+            btnSheetSendSmsAction?.text = if (EmergencySosMessenger.hasSendSmsPermission(this)) "SEND SOS" else "SMS / DRAFT"
+            tvSheetSmsPreview?.text = sosPreviewText.replace("\n", " • ")
+        } else {
+            tvSheetSmsIceTitle?.text = "Send SOS Alert SMS + GPS Pin"
+            tvSheetSmsIceSubtitle?.text = "Tap to set a personal ICE phone number first"
+            btnSheetSendSmsAction?.text = "SETUP ICE"
+            tvSheetSmsPreview?.text = "Once set, sends live Google Maps location, blood group & medical notes."
+        }
+        tvSheetSmsIceTitle?.setTextColor(currentTheme.textPrimaryColor)
+        tvSheetSmsIceSubtitle?.setTextColor(currentTheme.textSecondaryColor)
+        tvSheetSmsPreview?.setTextColor(currentTheme.textTertiaryColor)
 
         val blood = if (appSettings.riderBloodGroup.isNotBlank() && appSettings.riderBloodGroup != "Not Specified") "Blood Group: ${appSettings.riderBloodGroup}" else "Blood Group --"
         tvSheetBloodGroup?.text = blood
@@ -3085,7 +3127,6 @@ class MainActivity : AppCompatActivity() {
         val med = appSettings.medicalNotes
         tvSheetMedicalNotes?.text = if (med.isNotBlank() && med != "No known allergies") med else "No allergies or medical notes recorded. Tap Edit to update."
 
-        val country = appSettings.getActiveCountryProfile()
         val tvAmbTitle = sheetView.findViewById<TextView>(R.id.tvSosAmbulanceTitle)
         val tvAmbSub = sheetView.findViewById<TextView>(R.id.tvSosAmbulanceSubtitle)
         val tvNatTitle = sheetView.findViewById<TextView>(R.id.tvSosNationalTitle)
@@ -3096,6 +3137,62 @@ class MainActivity : AppCompatActivity() {
 
         tvNatTitle?.text = "${country.sosNumber} — National Emergency SOS"
         tvNatSub?.text = "Police & Emergency Response (${country.name})"
+
+        cardSosSendSms?.setOnClickListener {
+            provideHapticFeedback()
+            if (!hasIce) {
+                dialog.dismiss()
+                showFeedback("Add a personal ICE phone number to enable SOS SMS", isAlert = true)
+                showEmergencyMedicalDialog()
+                return@setOnClickListener
+            }
+
+            val (freshPreview, _) = EmergencySosMessenger.buildSosMessageFromAppState(this, appSettings)
+            val dispatchDirectOrFallback = {
+                when (val result = EmergencySosMessenger.sendSosToIce(this, appSettings)) {
+                    is SosDispatchResult.SentDirect -> {
+                        dialog.dismiss()
+                        val gpsNote = if (result.hasLocationFix) "with GPS pin" else "without GPS lock"
+                        showFeedback("SOS SMS sent $gpsNote to $iceName (${result.destinationPhone})")
+                    }
+                    is SosDispatchResult.FallbackComposerOpened -> {
+                        dialog.dismiss()
+                        showFeedback(result.reason)
+                    }
+                    is SosDispatchResult.Failed -> {
+                        showFeedback(result.reason, isAlert = true)
+                    }
+                }
+            }
+
+            MaterialAlertDialogBuilder(this)
+                .setTitle("Send SOS SMS to $iceName?")
+                .setMessage("Recipient: $icePhone\n\n$freshPreview")
+                .setPositiveButton("Send SOS Now") { _, _ ->
+                    val neededPerms = mutableListOf<String>()
+                    if (!EmergencySosMessenger.hasSendSmsPermission(this)) {
+                        neededPerms.add(Manifest.permission.SEND_SMS)
+                    }
+                    if (!EmergencySosMessenger.hasLocationPermission(this)) {
+                        neededPerms.add(Manifest.permission.ACCESS_FINE_LOCATION)
+                    }
+                    if (neededPerms.isNotEmpty()) {
+                        pendingSosAction = { dispatchDirectOrFallback() }
+                        sosPermissionLauncher.launch(neededPerms.toTypedArray())
+                    } else {
+                        dispatchDirectOrFallback()
+                    }
+                }
+                .setNeutralButton("Messages App") { _, _ ->
+                    if (EmergencySosMessenger.openSmsComposer(this, icePhone, freshPreview)) {
+                        dialog.dismiss()
+                    } else {
+                        showFeedback("Could not open Messages app", isAlert = true)
+                    }
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
 
         cardSos108?.setOnClickListener {
             provideHapticFeedback()
@@ -3109,7 +3206,7 @@ class MainActivity : AppCompatActivity() {
 
         cardSosIce?.setOnClickListener {
             provideHapticFeedback()
-            if (icePhone.isNotBlank() && icePhone != "112") {
+            if (hasIce) {
                 dialEmergencyNumber(icePhone)
             } else {
                 dialog.dismiss()
