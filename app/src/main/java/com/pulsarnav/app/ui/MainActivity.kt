@@ -4990,7 +4990,7 @@ class MainActivity : AppCompatActivity() {
             binding.tabSupport.tvIssuesCountBadge.setTextColor(currentTheme.accentColor)
         } else {
             binding.tabSupport.tvIssuesCountBadge.text = "0 Pending"
-            binding.tabSupport.tvIssuesCountBadge.backgroundTintList = ColorStateList.valueOf(if (currentTheme.isLight) Color.parseColor("#EAECEF") else Color.parseColor("#2A2832"))
+            binding.tabSupport.tvIssuesCountBadge.backgroundTintList = ColorStateList.valueOf(if (currentTheme.isLight) Color.parseColor("#EAECEF") else Color.parseColor("#0B1E16"))
             binding.tabSupport.tvIssuesCountBadge.setTextColor(ContextCompat.getColor(this, R.color.status_connected))
         }
     }

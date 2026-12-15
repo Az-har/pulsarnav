@@ -22,7 +22,7 @@ object CockpitThemeApplier {
         (dp * context.resources.displayMetrics.density).toInt()
 
     fun createThemedInputDrawable(context: Context, theme: CockpitTheme): Drawable {
-        val fillColor = if (theme.isLight) Color.parseColor("#FFFFFF") else Color.parseColor("#1C1B20")
+        val fillColor = if (theme.isLight) Color.parseColor("#FFFFFF") else theme.surfaceColor
         val normalBg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dpToPx(context, 12).toFloat()
@@ -211,7 +211,7 @@ object CockpitThemeApplier {
             card.strokeColor = if (isSelected) theme.accentColor else theme.cardBorderColor
             card.strokeWidth = dpToPx(context, if (isSelected) 2 else 1)
         }
-        account.tvThemeAmoledTitle.text = if (theme.isLight) "Pearl Minimal" else "AMOLED Black"
+        account.tvThemeAmoledTitle.text = if (theme.isLight) "Pearl Minimal" else "Pure OLED Black"
         account.viewThemeAmoledDot.backgroundTintList = null
         account.viewThemeAmoledDot.background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
@@ -290,7 +290,7 @@ object CockpitThemeApplier {
         cockpit.layoutSearchBar.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dpToPx(context, 14).toFloat()
-            setColor(if (theme.isLight) Color.parseColor("#FFFFFF") else Color.parseColor("#222128"))
+            setColor(if (theme.isLight) Color.parseColor("#FFFFFF") else theme.cardColor)
             setStroke(dpToPx(context, 1), theme.cardBorderColor)
         }
         cockpit.tvConnectionStatus.setTextColor(theme.textPrimaryColor)
@@ -305,7 +305,9 @@ object CockpitThemeApplier {
         cockpit.btnActiveNavReroute.setTextColor(theme.textSecondaryColor)
         cockpit.btnActiveNavStop.setTextColor(theme.primaryColor)
 
-        cockpit.btnEmergencyHospitals.strokeColor = ColorStateList.valueOf(theme.borderColor)
+        cockpit.btnEmergencyHospitals.backgroundTintList = ColorStateList.valueOf(theme.surfaceColor)
+        cockpit.btnEmergencyHospitals.strokeColor = ColorStateList.valueOf(theme.cardBorderColor)
+        cockpit.btnEmergencyHospitals.setTextColor(theme.textPrimaryColor)
         styleSubtleOutlinedButton(cockpit.btnEmergencyAmbulance, theme)
         cockpit.tvBloodGroupBadge.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
         cockpit.tvBloodGroupBadge.setTextColor(theme.accentColor)
@@ -341,7 +343,7 @@ object CockpitThemeApplier {
         fuel.rowFuelPriceSetting.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dpToPx(context, 12).toFloat()
-            setColor(if (theme.isLight) Color.parseColor("#F1F3F7") else Color.parseColor("#1C1B20"))
+            setColor(if (theme.isLight) Color.parseColor("#F1F3F7") else theme.surfaceColor)
             setStroke(dpToPx(context, 1), theme.cardBorderColor)
         }
         fuel.tvFuelPriceTitle.setTextColor(theme.textPrimaryColor)
