@@ -44,6 +44,9 @@ import com.google.android.material.checkbox.MaterialCheckBox
 import kotlin.math.roundToInt
 import com.google.android.material.snackbar.Snackbar
 import com.pulsarnav.app.data.DataVaultManager
+import com.pulsarnav.app.maintenance.FuelEntry
+import com.pulsarnav.app.maintenance.FuelFillType
+import com.pulsarnav.app.maintenance.FuelPromptType
 import com.pulsarnav.app.maintenance.GloveboxDocumentStatus
 import com.pulsarnav.app.maintenance.GloveboxExpiryEvaluator
 import com.pulsarnav.app.maintenance.MaintenanceMath
@@ -385,7 +388,7 @@ class MainActivity : AppCompatActivity() {
             currencySymbol = appSettings.currentCurrencySymbol,
             onEntryClick = { entry ->
                 provideHapticFeedback()
-                showEditFuelEntryDialog(entry)
+                showRefuelBottomSheet(entry)
             }
         )
         binding.tabFuel.rvFuelList.apply {
@@ -563,7 +566,7 @@ class MainActivity : AppCompatActivity() {
                 openParkedBikeLocation()
             }
             "com.pulsarnav.action.LOG_REFUEL" -> {
-                showAddFuelDialog()
+                showRefuelBottomSheet()
             }
             Intent.ACTION_SEND -> {
                 val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
@@ -863,7 +866,9 @@ class MainActivity : AppCompatActivity() {
 
         val fuelStats = fuelLogManager.stats.value
         if (fuelStats.averageKmpl > 0.0) {
-            binding.tabCockpit.tvHomeMileage.text = "${formatDecimal(fuelStats.averageKmpl)} km/l avg"
+            val prefix = if (fuelStats.isEstimatedMileage) "~" else ""
+            val suffix = if (fuelStats.isEstimatedMileage) "km/l est." else "km/l avg"
+            binding.tabCockpit.tvHomeMileage.text = "$prefix${formatDecimal(fuelStats.averageKmpl)} $suffix"
         } else {
             binding.tabCockpit.tvHomeMileage.text = "-- km/l"
         }
@@ -1125,6 +1130,11 @@ class MainActivity : AppCompatActivity() {
             maintenanceManager.setOdometer(enteredOdo)
             recordSyncTime()
             updateHeroRangeDisplay()
+            if (binding.tabFuel.root.visibility == View.VISIBLE) {
+                updateFuelList(fuelLogManager.entries.value)
+            } else {
+                fuelListThemeDirty = true
+            }
 
             dialog.dismiss()
             showFeedback("Cluster synced: $enteredDte km DTE • ${formatDecimal(enteredOdo)} km ODO")
@@ -1397,11 +1407,11 @@ class MainActivity : AppCompatActivity() {
         // Add Refuel Entry
         binding.tabFuel.btnAddFuel.setOnClickListener {
             provideHapticFeedback()
-            showAddFuelDialog()
+            showRefuelBottomSheet()
         }
         binding.tabFuel.btnFuelAction.setOnClickListener {
             provideHapticFeedback()
-            showAddFuelDialog()
+            showRefuelBottomSheet()
         }
         binding.tabFuel.btnSortFuel.setOnClickListener {
             provideHapticFeedback()
@@ -3445,236 +3455,361 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun showFuelDatePicker(currentMs: Long, onDatePicked: (Long) -> Unit) {
-        val origCal = Calendar.getInstance().apply { timeInMillis = currentMs }
-        DatePickerDialog(
-            this,
-            { _, year, month, dayOfMonth ->
-                val picked = Calendar.getInstance().apply {
-                    set(Calendar.YEAR, year)
-                    set(Calendar.MONTH, month)
-                    set(Calendar.DAY_OF_MONTH, dayOfMonth)
-                    set(Calendar.HOUR_OF_DAY, origCal.get(Calendar.HOUR_OF_DAY))
-                    set(Calendar.MINUTE, origCal.get(Calendar.MINUTE))
-                    set(Calendar.SECOND, origCal.get(Calendar.SECOND))
-                    set(Calendar.MILLISECOND, 0)
-                }
-                val nowMs = System.currentTimeMillis()
-                onDatePicked(picked.timeInMillis.coerceAtMost(nowMs))
-            },
-            origCal.get(Calendar.YEAR),
-            origCal.get(Calendar.MONTH),
-            origCal.get(Calendar.DAY_OF_MONTH)
-        ).apply {
-            datePicker.maxDate = System.currentTimeMillis()
-            show()
-        }
-    }
+    @SuppressLint("InflateParams", "SetTextI18n")
+    private fun showRefuelBottomSheet(existingEntry: FuelEntry? = null) {
+        val isEdit = existingEntry != null
+        val dialog = BottomSheetDialog(this, R.style.ObsidianBottomSheetDialog)
+        @Suppress("DEPRECATION")
+        dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        val sheetView = layoutInflater.inflate(R.layout.bottom_sheet_log_refuel, null)
+        dialog.setContentView(sheetView)
 
-    private fun formatFuelDialogDate(timestampMs: Long): String =
-        SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date(timestampMs))
-
-    private fun showAddFuelDialog() {
         val currentOdo = maintenanceManager.status.value.totalOdometerKm
-        val petrolRate = appSettings.petrolPricePerLiter
         val currSymbol = appSettings.currentCurrencySymbol
         val model = appSettings.getActiveBikeProfile()
-        val tankMax = model.tankCapacityLiters.toDouble().coerceAtLeast(1.0)
-        val tankMaxFloat = tankMax.toFloat()
-        var selectedTimestampMs = System.currentTimeMillis()
+        val tankMax = model.tankCapacityLiters.coerceAtLeast(1.0f)
+        val reserveL = model.reserveCapacityLiters.coerceIn(0.5f, tankMax)
+        val defaultRate = existingEntry?.effectivePricePerLiter()?.takeIf { it > 0.0 }
+            ?: appSettings.petrolPricePerLiter
+        var selectedTimestampMs = existingEntry?.timestampMs ?: System.currentTimeMillis()
+        var selectedFillType = existingEntry?.effectiveFillType() ?: FuelFillType.FULL_TANK
 
-        val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(48, 20, 48, 10)
+        sheetView.backgroundTintList = ColorStateList.valueOf(currentTheme.backgroundColor)
+
+        val tvTitle = sheetView.findViewById<TextView>(R.id.tvRefuelSheetTitle)
+        val tvSubtitle = sheetView.findViewById<TextView>(R.id.tvRefuelSheetSubtitle)
+        val btnDate = sheetView.findViewById<MaterialButton>(R.id.btnRefuelDate)
+        val chip1 = sheetView.findViewById<MaterialButton>(R.id.chipFuelPreset1)
+        val chip2 = sheetView.findViewById<MaterialButton>(R.id.chipFuelPreset2)
+        val chip3 = sheetView.findViewById<MaterialButton>(R.id.chipFuelPreset3)
+        val chipFull = sheetView.findViewById<MaterialButton>(R.id.chipFuelPresetFull)
+
+        val tilRate = sheetView.findViewById<com.google.android.material.textfield.TextInputLayout>(R.id.tilRefuelRate)
+        val tilCost = sheetView.findViewById<com.google.android.material.textfield.TextInputLayout>(R.id.tilRefuelCost)
+        val tilLiters = sheetView.findViewById<com.google.android.material.textfield.TextInputLayout>(R.id.tilRefuelLiters)
+        val tilOdo = sheetView.findViewById<com.google.android.material.textfield.TextInputLayout>(R.id.tilRefuelOdo)
+
+        val etRate = sheetView.findViewById<EditText>(R.id.etRefuelRate)
+        val etCost = sheetView.findViewById<EditText>(R.id.etRefuelCost)
+        val etLiters = sheetView.findViewById<EditText>(R.id.etRefuelLiters)
+        val etOdo = sheetView.findViewById<EditText>(R.id.etRefuelOdo)
+        val tvOdoWarning = sheetView.findViewById<TextView>(R.id.tvRefuelOdoWarning)
+        val tvFillLabel = sheetView.findViewById<TextView>(R.id.tvRefuelFillLabel)
+        val toggleFillType = sheetView.findViewById<com.google.android.material.button.MaterialButtonToggleGroup>(R.id.toggleRefuelType)
+        val btnFull = sheetView.findViewById<MaterialButton>(R.id.btnFillFullTank)
+        val btnReserve = sheetView.findViewById<MaterialButton>(R.id.btnFillReserve)
+        val btnPartial = sheetView.findViewById<MaterialButton>(R.id.btnFillPartial)
+        val tvFillHint = sheetView.findViewById<TextView>(R.id.tvRefuelTypeHint)
+        val btnSave = sheetView.findViewById<MaterialButton>(R.id.btnSaveRefuel)
+        val btnDelete = sheetView.findViewById<MaterialButton>(R.id.btnDeleteRefuel)
+
+        tvTitle?.text = if (isEdit) "Edit Refuel" else "Log Refuel"
+        tvTitle?.setTextColor(currentTheme.textPrimaryColor)
+        tvSubtitle?.text = if (isEdit) {
+            "Changes automatically recalculate your mileage history"
+        } else {
+            "Type cost or litres — live petrol rate syncs both"
+        }
+        tvSubtitle?.setTextColor(currentTheme.textSecondaryColor)
+        tvFillLabel?.setTextColor(currentTheme.textPrimaryColor)
+        tvFillHint?.setTextColor(currentTheme.textTertiaryColor)
+
+        val dateFormat = SimpleDateFormat("dd MMM", Locale.getDefault())
+        val updateDateLabel = {
+            btnDate?.text = dateFormat.format(Date(selectedTimestampMs))
+        }
+        updateDateLabel()
+        btnDate?.setTextColor(currentTheme.accentColor)
+        btnDate?.strokeColor = ColorStateList.valueOf(currentTheme.cardBorderColor)
+        btnDate?.setOnClickListener {
+            provideHapticFeedback()
+            val cal = Calendar.getInstance().apply { timeInMillis = selectedTimestampMs }
+            DatePickerDialog(
+                this,
+                { _, year, month, dayOfMonth ->
+                    val chosen = Calendar.getInstance().apply {
+                        timeInMillis = selectedTimestampMs
+                        set(Calendar.YEAR, year)
+                        set(Calendar.MONTH, month)
+                        set(Calendar.DAY_OF_MONTH, dayOfMonth)
+                    }
+                    selectedTimestampMs = chosen.timeInMillis
+                    updateDateLabel()
+                },
+                cal.get(Calendar.YEAR),
+                cal.get(Calendar.MONTH),
+                cal.get(Calendar.DAY_OF_MONTH)
+            ).show()
         }
 
-        val tvDesc = TextView(this).apply {
-            text = String.format(
-                Locale.US,
-                "Easy Refuel Wizard • Petrol Rate: %s%.2f/L\nTap a quick amount to auto-compute litres:",
-                currSymbol,
-                petrolRate
-            )
-            setTextColor(currentTheme.textSecondaryColor)
-            textSize = 12f
-            setPadding(0, 0, 0, 16)
+        val hintColorList = ColorStateList.valueOf(currentTheme.textSecondaryColor)
+        val strokeColorList = ColorStateList(
+            arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()),
+            intArrayOf(currentTheme.accentColor, currentTheme.cardBorderColor)
+        )
+        listOfNotNull(tilRate, tilCost, tilLiters, tilOdo).forEach { til ->
+            til.setBoxStrokeColorStateList(strokeColorList)
+            til.defaultHintTextColor = hintColorList
+            til.boxBackgroundColor = if (currentTheme.isLight) Color.WHITE else currentTheme.cardColor
         }
-        layout.addView(tvDesc)
+        listOfNotNull(etRate, etCost, etLiters, etOdo).forEach { et ->
+            et.setTextColor(currentTheme.textPrimaryColor)
+        }
+        tilRate?.hint = "Local Petrol Rate ($currSymbol / L)"
+        tilCost?.hint = "Total Paid ($currSymbol)"
 
-        val presetRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, 0, 0, 16)
+        btnSave?.backgroundTintList = ColorStateList.valueOf(currentTheme.primaryColor)
+        btnSave?.setTextColor(currentTheme.onPrimaryColor)
+        btnSave?.text = if (isEdit) "Save Changes" else "Save Refuel"
+
+        val updateToggleAppearance = {
+            listOf(
+                btnFull to FuelFillType.FULL_TANK,
+                btnReserve to FuelFillType.FROM_RESERVE,
+                btnPartial to FuelFillType.PARTIAL
+            ).forEach { (btn, type) ->
+                val checked = selectedFillType == type
+                btn?.backgroundTintList = ColorStateList.valueOf(if (checked) currentTheme.subtleColor else currentTheme.cardColor)
+                btn?.strokeColor = ColorStateList.valueOf(if (checked) currentTheme.accentColor else currentTheme.cardBorderColor)
+                btn?.setTextColor(if (checked) currentTheme.accentColor else currentTheme.textSecondaryColor)
+            }
+            tvFillHint?.text = when (selectedFillType) {
+                FuelFillType.FULL_TANK -> "Full Tank: calculates exact tank-to-tank mileage & resets DTE to full (${formatDecimal(tankMax)}L)."
+                FuelFillType.FROM_RESERVE -> "At Reserve: calculates exact reserve-to-reserve mileage (${formatDecimal(reserveL)}L + fuel added)."
+                FuelFillType.PARTIAL -> "Partial Fill: updates rolling estimated mileage & adds litres to your current tank."
+            }
         }
 
-        val odoInput = createThemedEditText(
-            hintText = "Current Odometer (km)",
-            initialText = formatDecimal(currentOdo),
-            inputTypeFlags = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
-        )
-        val costInput = createThemedEditText(
-            hintText = "Total Paid $currSymbol",
-            initialText = "500",
-            inputTypeFlags = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
-        )
-        val litersInput = createThemedEditText(
-            hintText = "Fuel Litres",
-            initialText = formatDecimal(500.0 / petrolRate, 2),
-            inputTypeFlags = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
-        )
+        when (selectedFillType) {
+            FuelFillType.FULL_TANK -> toggleFillType?.check(R.id.btnFillFullTank)
+            FuelFillType.FROM_RESERVE -> toggleFillType?.check(R.id.btnFillReserve)
+            FuelFillType.PARTIAL -> toggleFillType?.check(R.id.btnFillPartial)
+        }
+        updateToggleAppearance()
 
-        costInput.addTextChangedListener(object : android.text.TextWatcher {
-            override fun afterTextChanged(s: android.text.Editable?) {
-                val amt = parseDecimal(s)
-                if (amt != null && amt > 0) {
-                    val lit = amt / petrolRate
-                    litersInput.setText(formatDecimal(lit, 2))
-                }
+        toggleFillType?.addOnButtonCheckedListener { _, checkedId, isChecked ->
+            if (!isChecked) return@addOnButtonCheckedListener
+            provideHapticFeedback()
+            selectedFillType = when (checkedId) {
+                R.id.btnFillReserve -> FuelFillType.FROM_RESERVE
+                R.id.btnFillPartial -> FuelFillType.PARTIAL
+                else -> FuelFillType.FULL_TANK
+            }
+            updateToggleAppearance()
+        }
+
+        var isSyncing = true
+        val initialRate = defaultRate.coerceAtLeast(1.0)
+        val initialCost = existingEntry?.totalCostInr ?: 500.0
+        val initialLiters = existingEntry?.liters ?: FuelEconomyCalculator.litersFromCost(initialCost, initialRate)
+        val initialOdo = existingEntry?.odometerKm ?: currentOdo
+        etRate?.setText(formatDecimal(initialRate, 2))
+        etCost?.setText(String.format(Locale.US, "%.0f", initialCost))
+        etLiters?.setText(formatDecimal(initialLiters, 2))
+        etOdo?.setText(formatDecimal(initialOdo))
+        isSyncing = false
+
+        var lastEditedWasLiters = existingEntry != null
+        val activeRate = {
+            (parseDecimal(etRate?.text) ?: defaultRate).takeIf { it > 0.0 } ?: defaultRate
+        }
+
+        val refreshPresetLabels = {
+            val rate = activeRate()
+            chip1?.text = "+2L\n$currSymbol${(rate * 2).roundToInt()}"
+            chip2?.text = "+5L\n$currSymbol${(rate * 5).roundToInt()}"
+            chip3?.text = "+10L\n$currSymbol${(rate * 10).roundToInt()}"
+            chipFull?.text = "Full\n${formatDecimal(tankMax)}L"
+            listOfNotNull(chip1, chip2, chip3, chipFull).forEach { chip ->
+                chip.backgroundTintList = ColorStateList.valueOf(currentTheme.cardColor)
+                chip.strokeColor = ColorStateList.valueOf(currentTheme.cardBorderColor)
+                chip.setTextColor(currentTheme.textSecondaryColor)
+            }
+        }
+        refreshPresetLabels()
+
+        etCost?.addTextChangedListener(object : TextWatcher {
+            override fun afterTextChanged(s: Editable?) {
+                if (isSyncing) return
+                lastEditedWasLiters = false
+                val cost = parseDecimal(s) ?: return
+                isSyncing = true
+                val lit = FuelEconomyCalculator.litersFromCost(cost, activeRate())
+                etLiters?.setText(if (lit > 0.0) formatDecimal(lit, 2) else "")
+                isSyncing = false
             }
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
         })
 
-        fun createPresetButton(label: String, amount: Double, isFull: Boolean = false): MaterialButton {
-            return MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
-                text = label
-                textSize = 10f
-                setPadding(0, 0, 0, 0)
-                insetTop = 0
-                insetBottom = 0
-                minWidth = 0
-                minimumWidth = 0
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    setMargins(2, 0, 2, 0)
-                }
-                setOnClickListener {
-                    provideHapticFeedback()
-                    if (isFull) {
-                        val estCost = tankMax * petrolRate
-                        costInput.setText(String.format(Locale.US, "%.0f", estCost))
-                        litersInput.setText(formatDecimal(tankMax, 2))
-                    } else {
-                        costInput.setText(String.format(Locale.US, "%.0f", amount))
-                        litersInput.setText(formatDecimal(amount / petrolRate, 2))
-                    }
-                }
+        etLiters?.addTextChangedListener(object : TextWatcher {
+            override fun afterTextChanged(s: Editable?) {
+                if (isSyncing) return
+                lastEditedWasLiters = true
+                val lit = parseDecimal(s) ?: return
+                isSyncing = true
+                val cost = FuelEconomyCalculator.costFromLiters(lit, activeRate())
+                etCost?.setText(if (cost > 0.0) String.format(Locale.US, "%.0f", cost) else "")
+                isSyncing = false
             }
-        }
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+        })
 
-        val p1 = (petrolRate * 2).roundToInt()
-        val p2 = (petrolRate * 5).roundToInt()
-        val p3 = (petrolRate * 10).roundToInt()
-        presetRow.addView(createPresetButton("${currSymbol}${p1}", p1.toDouble()))
-        presetRow.addView(createPresetButton("${currSymbol}${p2}", p2.toDouble()))
-        presetRow.addView(createPresetButton("${currSymbol}${p3}", p3.toDouble()))
-        presetRow.addView(createPresetButton("Full Tank", 0.0, isFull = true))
-        layout.addView(presetRow)
-
-        val tvOdoLabel = TextView(this).apply {
-            text = "Odometer (km):"
-            setTextColor(currentTheme.textTertiaryColor)
-            textSize = 11f
-        }
-        layout.addView(tvOdoLabel)
-        layout.addView(odoInput)
-
-        val tvCostLabel = TextView(this).apply {
-            text = "Total Cost ($currSymbol):"
-            setTextColor(currentTheme.textTertiaryColor)
-            textSize = 11f
-        }
-        layout.addView(tvCostLabel)
-        layout.addView(costInput)
-
-        val tvLitersLabel = TextView(this).apply {
-            text = "Fuel Litres (Auto-calculated):"
-            setTextColor(currentTheme.textTertiaryColor)
-            textSize = 11f
-        }
-        layout.addView(tvLitersLabel)
-        layout.addView(litersInput)
-
-        val tvDateLabel = TextView(this).apply {
-            text = "Refill Date:"
-            setTextColor(currentTheme.textTertiaryColor)
-            textSize = 11f
-            setPadding(0, 8, 0, 4)
-        }
-        val btnDatePicker = MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
-            text = formatFuelDialogDate(selectedTimestampMs)
-            textSize = 12f
-            setTextColor(currentTheme.accentColor)
-            strokeColor = ColorStateList.valueOf(currentTheme.borderColor)
-            setOnClickListener {
-                provideHapticFeedback()
-                showFuelDatePicker(selectedTimestampMs) { pickedMs ->
-                    selectedTimestampMs = pickedMs
-                    text = formatFuelDialogDate(selectedTimestampMs)
-                }
-            }
-        }
-        layout.addView(tvDateLabel)
-        layout.addView(btnDatePicker)
-
-        val checkFullTank = com.google.android.material.checkbox.MaterialCheckBox(this).apply {
-            text = "Full Tank refill (Calculates true mileage)"
-            isChecked = true
-            setTextColor(currentTheme.textPrimaryColor)
-            textSize = 12f
-        }
-        layout.addView(checkFullTank)
-
-        MaterialAlertDialogBuilder(this)
-            .setTitle("Log Refuel")
-            .setView(layout)
-            .setPositiveButton("Save Refill") { _, _ ->
-                val odo = parseDecimal(odoInput.text)
-                val liters = parseDecimal(litersInput.text)
-                val cost = parseDecimal(costInput.text)
-
-                if (odo != null && liters != null && cost != null && liters > 0) {
-                    val isFull = checkFullTank.isChecked
-                    val latestExistingMs = fuelLogManager.entries.value.maxOfOrNull { it.timestampMs } ?: 0L
-                    val isMostRecentFill = latestExistingMs == 0L || selectedTimestampMs >= latestExistingMs
-                    val entry = fuelLogManager.addFuelEntry(
-                        odometerKm = odo,
-                        liters = liters,
-                        totalCostInr = cost,
-                        isFullTank = isFull,
-                        timestampMs = selectedTimestampMs
-                    )
-                    provideHapticFeedback()
-
-                    if (isMostRecentFill) {
-                        val currentLiters = appSettings.fuelLevelLiters
-                        val newLiters = if (isFull) tankMaxFloat else (currentLiters + liters.toFloat()).coerceIn(0.0f, tankMaxFloat)
-                        val newPercent = ((newLiters / tankMaxFloat) * 100f).roundToInt().coerceIn(0, 100)
-                        val avgMileage = fuelLogManager.stats.value.averageKmpl.coerceIn(25.0, 50.0)
-                        val newDte = (newLiters * avgMileage).toInt()
-
-                        appSettings.fuelLevelLiters = newLiters
-                        appSettings.fuelLevelPercent = newPercent
-                        appSettings.projectedDteKm = newDte
+        etRate?.addTextChangedListener(object : TextWatcher {
+            override fun afterTextChanged(s: Editable?) {
+                if (isSyncing) return
+                refreshPresetLabels()
+                val rate = parseDecimal(s)?.takeIf { it > 0.0 } ?: return
+                isSyncing = true
+                if (lastEditedWasLiters) {
+                    val lit = parseDecimal(etLiters?.text)
+                    if (lit != null && lit > 0.0) {
+                        etCost?.setText(String.format(Locale.US, "%.0f", FuelEconomyCalculator.costFromLiters(lit, rate)))
                     }
-                    recordSyncTime()
-                    updateHeroRangeDisplay()
-
-                    val kmplMsg = if (entry.calculatedKmpl != null) {
-                        " • Mileage: ${formatDecimal(entry.calculatedKmpl)} km/l!"
-                    } else if (!isFull) {
-                        " (Partial fill recorded)"
-                    } else {
-                        " (Will compute mileage on next refill)"
-                    }
-                    showFeedback("Logged ${formatDecimal(liters, 2)} L for $currSymbol${String.format(Locale.US, "%.0f", cost)}$kmplMsg")
                 } else {
-                    showFeedback("Please enter valid fuel details", isAlert = true)
+                    val cost = parseDecimal(etCost?.text)
+                    if (cost != null && cost > 0.0) {
+                        etLiters?.setText(formatDecimal(FuelEconomyCalculator.litersFromCost(cost, rate), 2))
+                    }
                 }
+                isSyncing = false
             }
-            .setNeutralButton(String.format(Locale.US, "Price: %s%.2f/L", currSymbol, petrolRate)) { _, _ ->
-                showEditPetrolPriceDialog()
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+        })
+
+        val latestLoggedOdo = fuelLogManager.entries.value.maxOfOrNull { it.odometerKm }
+        val refreshOdoWarning = {
+            val entered = parseDecimal(etOdo?.text) ?: 0.0
+            val warning = FuelEconomyCalculator.validateOdometerInput(entered, latestLoggedOdo, currentOdo, isEditing = isEdit)
+            if (warning != null) {
+                tvOdoWarning?.text = warning
+                tvOdoWarning?.visibility = View.VISIBLE
+            } else {
+                tvOdoWarning?.visibility = View.GONE
             }
-            .setNegativeButton("Cancel", null)
-            .show()
+        }
+        refreshOdoWarning()
+        etOdo?.addTextChangedListener(object : TextWatcher {
+            override fun afterTextChanged(s: Editable?) { refreshOdoWarning() }
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+        })
+
+        val applyVolumePreset = { liters: Double, targetType: FuelFillType? ->
+            provideHapticFeedback()
+            val rate = activeRate()
+            isSyncing = true
+            etLiters?.setText(formatDecimal(liters, 2))
+            etCost?.setText(String.format(Locale.US, "%.0f", FuelEconomyCalculator.costFromLiters(liters, rate)))
+            isSyncing = false
+            lastEditedWasLiters = true
+            if (targetType != null) {
+                selectedFillType = targetType
+                when (targetType) {
+                    FuelFillType.FULL_TANK -> toggleFillType?.check(R.id.btnFillFullTank)
+                    FuelFillType.FROM_RESERVE -> toggleFillType?.check(R.id.btnFillReserve)
+                    FuelFillType.PARTIAL -> toggleFillType?.check(R.id.btnFillPartial)
+                }
+                updateToggleAppearance()
+            }
+        }
+        chip1?.setOnClickListener { applyVolumePreset(2.0, null) }
+        chip2?.setOnClickListener { applyVolumePreset(5.0, null) }
+        chip3?.setOnClickListener { applyVolumePreset(10.0, null) }
+        chipFull?.setOnClickListener { applyVolumePreset(tankMax.toDouble(), FuelFillType.FULL_TANK) }
+
+        if (isEdit && existingEntry != null) {
+            btnDelete?.visibility = View.VISIBLE
+            btnDelete?.setOnClickListener {
+                MaterialAlertDialogBuilder(this)
+                    .setTitle("Delete Fuel Entry?")
+                    .setMessage("Delete refuel record from ${existingEntry.formattedDate}? This cannot be undone.")
+                    .setPositiveButton("Delete") { _, _ ->
+                        fuelLogManager.deleteFuelEntry(existingEntry.id)
+                        recordSyncTime()
+                        updateHeroRangeDisplay()
+                        provideHapticFeedback()
+                        dialog.dismiss()
+                        showFeedback("Refuel entry deleted")
+                    }
+                    .setNegativeButton("Keep", null)
+                    .show()
+            }
+        }
+
+        btnSave?.setOnClickListener {
+            val odo = parseDecimal(etOdo?.text)
+            val liters = parseDecimal(etLiters?.text)
+            val cost = parseDecimal(etCost?.text)
+            val enteredRate = parseDecimal(etRate?.text)?.takeIf { it > 0.0 } ?: activeRate()
+
+            if (odo == null || odo <= 0.0 || liters == null || liters <= 0.0 || cost == null || cost < 0.0) {
+                showFeedback("Enter valid Odometer, Litres (> 0), and Cost.", isAlert = true)
+                return@setOnClickListener
+            }
+
+            if (enteredRate > 0.0) {
+                appSettings.petrolPricePerLiter = enteredRate
+                updateFuelPriceUi()
+            }
+
+            val isFull = selectedFillType == FuelFillType.FULL_TANK
+            val savedEntry: FuelEntry?
+            if (isEdit && existingEntry != null) {
+                savedEntry = fuelLogManager.updateFuelEntry(
+                    id = existingEntry.id,
+                    odometerKm = odo,
+                    liters = liters,
+                    totalCostInr = cost,
+                    isFullTank = isFull,
+                    pricePerLiter = enteredRate,
+                    fillType = selectedFillType,
+                    timestampMs = selectedTimestampMs
+                )
+            } else {
+                savedEntry = fuelLogManager.addFuelEntry(
+                    odometerKm = odo,
+                    liters = liters,
+                    totalCostInr = cost,
+                    isFullTank = isFull,
+                    pricePerLiter = enteredRate,
+                    fillType = selectedFillType,
+                    timestampMs = selectedTimestampMs
+                )
+            }
+
+            val topId = fuelLogManager.entries.value.firstOrNull()?.id
+            if (!isEdit || savedEntry?.id == topId) {
+                val fuelState = FuelEconomyCalculator.computeFuelStateAfterRefuel(
+                    currentLiters = appSettings.fuelLevelLiters,
+                    addedLiters = liters,
+                    fillType = selectedFillType,
+                    tankCapacityLiters = tankMax,
+                    reserveLiters = reserveL,
+                    avgKmpl = fuelLogManager.stats.value.averageKmpl
+                )
+                appSettings.fuelLevelLiters = fuelState.newLiters
+                appSettings.fuelLevelPercent = fuelState.newPercent
+                appSettings.projectedDteKm = fuelState.newDteKm
+            }
+
+            recordSyncTime()
+            updateHeroRangeDisplay()
+            provideHapticFeedback()
+            dialog.dismiss()
+
+            val kmplMsg = when {
+                savedEntry?.calculatedKmpl != null -> " • Mileage: ${formatDecimal(savedEntry.calculatedKmpl)} km/l"
+                selectedFillType == FuelFillType.PARTIAL -> " (${selectedFillType.displayLabel} saved)"
+                else -> " (Baseline locked)"
+            }
+            val verb = if (isEdit) "Updated" else "Logged"
+            showFeedback("$verb ${formatDecimal(liters, 2)}L ($currSymbol${String.format(Locale.US, "%.0f", cost)})$kmplMsg")
+        }
+
+        dialog.show()
     }
 
     private fun updateFuelPriceUi() {
@@ -5119,10 +5254,16 @@ class MainActivity : AppCompatActivity() {
                         updateHeroRangeDisplay()
                         updateBikeInvestmentDisplay()
                         if (stats.averageKmpl > 0.0) {
-                            binding.tabFuel.tvAvgMileage.text = formatDecimal(stats.averageKmpl)
+                            binding.tabFuel.tvAvgMileage.text = if (stats.isEstimatedMileage) {
+                                "~${formatDecimal(stats.averageKmpl)}"
+                            } else {
+                                formatDecimal(stats.averageKmpl)
+                            }
+                            binding.tabFuel.tvAvgMileageUnit.text = if (stats.isEstimatedMileage) "km/l est." else "km/l"
                             binding.tabFuel.tvAvgMileageUnit.visibility = View.VISIBLE
                         } else {
                             binding.tabFuel.tvAvgMileage.text = "--"
+                            binding.tabFuel.tvAvgMileageUnit.text = "km/l"
                             binding.tabFuel.tvAvgMileageUnit.visibility = View.VISIBLE
                         }
                         if (stats.costPerKm > 0.0) {
@@ -5166,124 +5307,57 @@ class MainActivity : AppCompatActivity() {
     private fun updateFuelList(entries: List<com.pulsarnav.app.maintenance.FuelEntry>) {
         val sortOrder = FuelSortOrder.fromKey(appSettings.fuelSortOrder)
         binding.tabFuel.btnSortFuel.text = "Sort: ${sortOrder.shortLabel}"
+
+        val prompt = FuelEconomyCalculator.evaluateRiderFuelPrompt(
+            bikeOdoKm = maintenanceManager.status.value.totalOdometerKm,
+            fuelLiters = appSettings.fuelLevelLiters,
+            reserveLiters = appSettings.getActiveBikeProfile().reserveCapacityLiters,
+            projectedDteKm = appSettings.projectedDteKm,
+            lastSyncedTimestampMs = appSettings.lastSyncedTimestampMs,
+            nowMs = System.currentTimeMillis(),
+            entries = entries,
+            stats = fuelLogManager.stats.value
+        )
+        val promptContainer = binding.tabFuel.fuelPromptContainer
+        promptContainer.removeAllViews()
+        if (prompt.type != FuelPromptType.NONE) {
+            val promptView = LayoutInflater.from(this).inflate(R.layout.item_fuel_prompt, promptContainer, false)
+            (promptView as? MaterialCardView)?.let { card ->
+                card.setCardBackgroundColor(currentTheme.subtleColor)
+                card.strokeColor = currentTheme.accentColor
+            }
+            promptView.findViewById<TextView>(R.id.tvFuelPromptTitle).apply {
+                text = prompt.title
+                setTextColor(currentTheme.textPrimaryColor)
+            }
+            promptView.findViewById<TextView>(R.id.tvFuelPromptMessage).apply {
+                text = prompt.message
+                setTextColor(currentTheme.textSecondaryColor)
+            }
+            promptView.findViewById<MaterialButton>(R.id.btnFuelPromptAction).apply {
+                text = prompt.ctaLabel
+                backgroundTintList = ColorStateList.valueOf(currentTheme.primaryColor)
+                setTextColor(currentTheme.onPrimaryColor)
+                setOnClickListener {
+                    provideHapticFeedback()
+                    if (prompt.ctaLabel == "Sync Now") {
+                        showClusterRecalibrateBottomSheet()
+                    } else {
+                        showRefuelBottomSheet()
+                    }
+                }
+            }
+            promptContainer.addView(promptView)
+            promptContainer.visibility = View.VISIBLE
+        } else {
+            promptContainer.visibility = View.GONE
+        }
+
         val sorted = FuelEconomyCalculator.sortEntries(entries, sortOrder)
         fuelListAdapter.submitList(sorted)
         val isEmpty = sorted.isEmpty()
         binding.tabFuel.tvFuelEmptyState.visibility = if (isEmpty) View.VISIBLE else View.GONE
         binding.tabFuel.rvFuelList.visibility = if (isEmpty) View.GONE else View.VISIBLE
-    }
-
-
-    private fun showEditFuelEntryDialog(entry: com.pulsarnav.app.maintenance.FuelEntry) {
-        var selectedTimestampMs = entry.timestampMs
-        val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(48, 20, 48, 10)
-        }
-
-        val tvInfo = TextView(this).apply {
-            text = "Tap Refill Date to change when fuel was filled, Save to recalculate running economy, or Delete to remove:"
-            setTextColor(currentTheme.textSecondaryColor)
-            textSize = 12f
-            setPadding(0, 0, 0, 12)
-        }
-        layout.addView(tvInfo)
-
-        val btnDatePicker = MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
-            text = "Refill Date: ${formatFuelDialogDate(selectedTimestampMs)}"
-            textSize = 12f
-            setTextColor(currentTheme.accentColor)
-            strokeColor = ColorStateList.valueOf(currentTheme.borderColor)
-            setOnClickListener {
-                provideHapticFeedback()
-                showFuelDatePicker(selectedTimestampMs) { pickedMs ->
-                    selectedTimestampMs = pickedMs
-                    text = "Refill Date: ${formatFuelDialogDate(selectedTimestampMs)}"
-                }
-            }
-        }
-        layout.addView(btnDatePicker)
-
-        val odoInput = createThemedEditText(
-            hintText = "Odometer (km)",
-            initialText = formatDecimal(entry.odometerKm),
-            inputTypeFlags = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
-        )
-        val litersInput = createThemedEditText(
-            hintText = "Fuel Litres",
-            initialText = formatDecimal(entry.liters, 2),
-            inputTypeFlags = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
-        )
-        val costInput = createThemedEditText(
-            hintText = "Total Cost (${appSettings.currentCurrencySymbol})",
-            initialText = String.format(Locale.US, "%.0f", entry.totalCostInr),
-            inputTypeFlags = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
-        )
-
-        fun addField(label: String, field: View) {
-            val tv = TextView(this).apply {
-                text = label
-                setTextColor(currentTheme.textTertiaryColor)
-                textSize = 11f
-                setPadding(0, 8, 0, 4)
-            }
-            layout.addView(tv)
-            layout.addView(field)
-        }
-
-        addField("Odometer (km):", odoInput)
-        addField("Fuel Litres:", litersInput)
-        addField("Total Amount Paid (${appSettings.currentCurrencySymbol}):", costInput)
-
-        val checkFullTank = com.google.android.material.checkbox.MaterialCheckBox(this).apply {
-            text = "Full Tank refill (Calculates true mileage)"
-            isChecked = entry.isFullTank
-            setTextColor(currentTheme.textPrimaryColor)
-            buttonTintList = ColorStateList.valueOf(currentTheme.accentColor)
-            textSize = 12f
-        }
-        layout.addView(checkFullTank)
-
-        MaterialAlertDialogBuilder(this)
-            .setTitle("Edit Refuel Entry")
-            .setView(layout)
-            .setPositiveButton("Save Changes") { _, _ ->
-                val odo = parseDecimal(odoInput.text)
-                val lit = parseDecimal(litersInput.text)
-                val cost = parseDecimal(costInput.text)
-                if (odo != null && odo >= 0 && lit != null && lit > 0 && cost != null && cost >= 0) {
-                    fuelLogManager.updateFuelEntry(
-                        id = entry.id,
-                        odometerKm = odo,
-                        liters = lit,
-                        totalCostInr = cost,
-                        isFullTank = checkFullTank.isChecked,
-                        timestampMs = selectedTimestampMs
-                    )
-                    recordSyncTime()
-                    updateHeroRangeDisplay()
-                    provideHapticFeedback()
-                    showFeedback("Refuel entry updated!")
-                } else {
-                    showFeedback("Please enter valid fuel details", isAlert = true)
-                }
-            }
-            .setNeutralButton("Delete Entry") { _, _ ->
-                MaterialAlertDialogBuilder(this)
-                    .setTitle("Delete Fuel Entry?")
-                    .setMessage("Are you sure you want to delete this refuel record (${entry.formattedDate})? This cannot be undone.")
-                    .setPositiveButton("Delete") { _, _ ->
-                        fuelLogManager.deleteFuelEntry(entry.id)
-                        recordSyncTime()
-                        updateHeroRangeDisplay()
-                        provideHapticFeedback()
-                        showFeedback("Refuel entry deleted")
-                    }
-                    .setNegativeButton("Keep Entry", null)
-                    .show()
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
     }
 
     private fun launchEmergencyHospitals() {
