@@ -1,30 +1,30 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Claude Aesthetic Deep Obsidian Palette (Dark Mode) -->
-    <color name="background">#131215</color>
-    <color name="surface">#1C1B20</color>
-    <color name="surface_card">#222128</color>
-    <color name="surface_elevated">#2A2832</color>
-    <color name="surface_border">#32303B</color>
-    <color name="surface_border_subtle">#26252F</color>
+    <!-- True OLED Black Surface Palette (Dark Mode Default) -->
+    <color name="background">#000000</color>
+    <color name="surface">#000000</color>
+    <color name="surface_card">#08090D</color>
+    <color name="surface_elevated">#101218</color>
+    <color name="surface_border">#232632</color>
+    <color name="surface_border_subtle">#161821</color>
 
-    <!-- Typography Hierarchy (Dark Mode) -->
-    <color name="text_primary">#F7F7F8</color>
-    <color name="text_secondary">#A5A4AF</color>
-    <color name="text_tertiary">#9896A4</color>
+    <!-- Typography Hierarchy (OLED High-Contrast Dark Mode) -->
+    <color name="text_primary">#FFFFFF</color>
+    <color name="text_secondary">#B0B4C3</color>
+    <color name="text_tertiary">#8A8FA3</color>
 
-    <!-- Status Accents (Dark Mode) -->
+    <!-- Status Accents (Tuned for Pure #000000 OLED) -->
     <color name="status_connected">#22C55E</color>
-    <color name="status_connected_subtle">#132B1C</color>
+    <color name="status_connected_subtle">#071E12</color>
 
-    <color name="status_scanning">#F59E0B</color>
-    <color name="status_scanning_subtle">#2D2012</color>
+    <color name="status_scanning">#FBBF24</color>
+    <color name="status_scanning_subtle">#1F1405</color>
 
-    <color name="status_disconnected">#9E1B32</color>
-    <color name="status_disconnected_subtle">#2C1218</color>
-    <color name="wine_red_light">#E23D59</color>
-    <color name="wine_red_subtle">#2C1218</color>
-    <color name="wine_red_border">#541B26</color>
-    <color name="amber_accent">#F59E0B</color>
-    <color name="mint_accent">#10B981</color>
+    <color name="status_disconnected">#B81D38</color>
+    <color name="status_disconnected_subtle">#1E090E</color>
+    <color name="wine_red_light">#FF4D6D</color>
+    <color name="wine_red_subtle">#1E090E</color>
+    <color name="wine_red_border">#5E1B2A</color>
+    <color name="amber_accent">#FBBF24</color>
+    <color name="mint_accent">#34D399</color>
 </resources>
