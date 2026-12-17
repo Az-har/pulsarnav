@@ -15,8 +15,11 @@ android {
         applicationId = "com.pulsarnav.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 40
-        versionName = "1.3.20"
+        val ciVersionCode = System.getenv("RELEASE_VERSION_CODE")?.toIntOrNull()
+        val ciVersionName = System.getenv("RELEASE_VERSION_NAME")?.takeIf { it.isNotBlank() }
+
+        versionCode = ciVersionCode ?: 40
+        versionName = ciVersionName ?: "1.3.20"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

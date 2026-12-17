@@ -1,5 +1,6 @@
 package com.pulsarnav.app.maintenance
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.SharedPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -7,10 +8,46 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.UUID
+
+private object FuelDateFormatter {
+    @Volatile
+    private var cachedLocale: Locale? = null
+    @Volatile
+    private var cachedFormatter: DateTimeFormatter? = null
+
+    fun format(timestampMs: Long): String {
+        val locale = Locale.getDefault()
+        val fmt = if (locale == cachedLocale && cachedFormatter != null) {
+            cachedFormatter!!
+        } else {
+            DateTimeFormatter.ofPattern("dd MMM yyyy", locale).also {
+                cachedFormatter = it
+                cachedLocale = locale
+            }
+        }
+        return Instant.ofEpochMilli(timestampMs).atZone(ZoneId.systemDefault()).format(fmt)
+    }
+}
+
+enum class FuelFillType(val displayLabel: String) {
+    FULL_TANK("Full Tank"),
+    FROM_RESERVE("At Reserve"),
+    PARTIAL("Partial");
+
+    companion object {
+        fun fromRaw(raw: String?, isFullTankFallback: Boolean): FuelFillType {
+            if (!raw.isNullOrBlank()) {
+                entries.firstOrNull { it.name.equals(raw, ignoreCase = true) }?.let { return it }
+            }
+            return if (isFullTankFallback) FULL_TANK else PARTIAL
+        }
+    }
+}
 
 data class FuelEntry(
     val id: String,
@@ -19,16 +56,33 @@ data class FuelEntry(
     val liters: Double,
     val totalCostInr: Double,
     val calculatedKmpl: Double?,
-    val isFullTank: Boolean = true
+    val isFullTank: Boolean = true,
+    val pricePerLiter: Double = 0.0,
+    val fillType: FuelFillType = if (isFullTank) FuelFillType.FULL_TANK else FuelFillType.PARTIAL,
+    val tankBarsAfter: Int? = null
 ) {
     val formattedDate: String
-        get() = SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date(timestampMs))
+        get() = FuelDateFormatter.format(timestampMs)
+
+    fun effectiveFillType(): FuelFillType =
+        if (isFullTank && fillType == FuelFillType.PARTIAL) FuelFillType.FULL_TANK else fillType
+
+    fun effectivePricePerLiter(): Double =
+        when {
+            pricePerLiter > 0.0 -> pricePerLiter
+            liters > 0.0 && totalCostInr > 0.0 -> totalCostInr / liters
+            else -> 0.0
+        }
 }
 
 data class FuelStats(
     val averageKmpl: Double,
     val totalSpentInr: Double,
-    val costPerKm: Double
+    val costPerKm: Double,
+    val isEstimatedMileage: Boolean = false,
+    val exactSegmentCount: Int = 0,
+    val averagePricePerLiter: Double = 0.0,
+    val totalLiters: Double = 0.0
 )
 
 class FuelLogManager private constructor(private val context: Context) {
@@ -39,6 +93,7 @@ class FuelLogManager private constructor(private val context: Context) {
     companion object {
         private const val KEY_FUEL_LIST = "saved_fuel_entries"
 
+        @SuppressLint("StaticFieldLeak")
         @Volatile
         private var instance: FuelLogManager? = null
 
@@ -49,6 +104,7 @@ class FuelLogManager private constructor(private val context: Context) {
         }
     }
 
+    private val stateLock = Any()
     private val _entries = MutableStateFlow<List<FuelEntry>>(loadEntries())
     val entries: StateFlow<List<FuelEntry>> = _entries.asStateFlow()
 
@@ -60,8 +116,17 @@ class FuelLogManager private constructor(private val context: Context) {
         liters: Double,
         totalCostInr: Double,
         isFullTank: Boolean = true,
-        timestampMs: Long = System.currentTimeMillis()
+        pricePerLiter: Double = 0.0,
+        fillType: FuelFillType = if (isFullTank) FuelFillType.FULL_TANK else FuelFillType.PARTIAL,
+        timestampMs: Long = System.currentTimeMillis(),
+        tankBarsAfter: Int? = null
     ): FuelEntry {
+        val normalizedFull = fillType == FuelFillType.FULL_TANK
+        val resolvedPrice = when {
+            pricePerLiter > 0.0 -> pricePerLiter
+            liters > 0.0 && totalCostInr > 0.0 -> totalCostInr / liters
+            else -> 0.0
+        }
         val entry = FuelEntry(
             id = UUID.randomUUID().toString(),
             timestampMs = timestampMs,
@@ -69,14 +134,20 @@ class FuelLogManager private constructor(private val context: Context) {
             liters = liters,
             totalCostInr = totalCostInr,
             calculatedKmpl = null,
-            isFullTank = isFullTank
+            isFullTank = normalizedFull,
+            pricePerLiter = resolvedPrice,
+            fillType = fillType,
+            tankBarsAfter = tankBarsAfter
         )
 
-        val current = _entries.value.toMutableList()
-        current.add(0, entry)
-        val recalculated = FuelEconomyCalculator.recalculateChainedStats(current)
-        _entries.value = recalculated
-        _stats.value = FuelEconomyCalculator.computeStats(recalculated)
+        val recalculated = synchronized(stateLock) {
+            val current = _entries.value.toMutableList()
+            current.add(0, entry)
+            FuelEconomyCalculator.recalculateChainedStats(current).also { updated ->
+                _entries.value = updated
+                _stats.value = FuelEconomyCalculator.computeStats(updated)
+            }
+        }
         saveEntries(recalculated)
 
         val maintenanceManager = MaintenanceManager.getInstance(context)
@@ -94,48 +165,72 @@ class FuelLogManager private constructor(private val context: Context) {
         liters: Double,
         totalCostInr: Double,
         isFullTank: Boolean? = null,
-        timestampMs: Long? = null
+        pricePerLiter: Double? = null,
+        fillType: FuelFillType? = null,
+        timestampMs: Long? = null,
+        tankBarsAfter: Int? = null
     ): FuelEntry? {
-        val current = _entries.value.toMutableList()
-        val index = current.indexOfFirst { it.id == id }
-        if (index == -1) return null
+        var oldEntryOdoKm = 0.0
+        var updatedEntry: FuelEntry? = null
+        val recalculated = synchronized(stateLock) {
+            val current = _entries.value.toMutableList()
+            val index = current.indexOfFirst { it.id == id }
+            if (index == -1) return null
 
-        val old = current[index]
-        val updated = old.copy(
-            timestampMs = timestampMs ?: old.timestampMs,
-            odometerKm = odometerKm,
-            liters = liters,
-            totalCostInr = totalCostInr,
-            isFullTank = isFullTank ?: old.isFullTank
-        )
-        current[index] = updated
-        val recalculated = FuelEconomyCalculator.recalculateChainedStats(current)
-        _entries.value = recalculated
-        _stats.value = FuelEconomyCalculator.computeStats(recalculated)
+            val old = current[index]
+            oldEntryOdoKm = old.odometerKm
+            val nextFillType = fillType ?: when (isFullTank) {
+                true -> FuelFillType.FULL_TANK
+                false -> if (old.effectiveFillType() == FuelFillType.FROM_RESERVE) FuelFillType.FROM_RESERVE else FuelFillType.PARTIAL
+                null -> old.effectiveFillType()
+            }
+            val resolvedPrice = when {
+                pricePerLiter != null && pricePerLiter > 0.0 -> pricePerLiter
+                liters > 0.0 && totalCostInr > 0.0 -> totalCostInr / liters
+                else -> old.pricePerLiter
+            }
+            val updated = old.copy(
+                timestampMs = timestampMs ?: old.timestampMs,
+                odometerKm = odometerKm,
+                liters = liters,
+                totalCostInr = totalCostInr,
+                isFullTank = nextFillType == FuelFillType.FULL_TANK,
+                pricePerLiter = resolvedPrice,
+                fillType = nextFillType,
+                tankBarsAfter = tankBarsAfter ?: old.tankBarsAfter
+            )
+            updatedEntry = updated
+            current[index] = updated
+            FuelEconomyCalculator.recalculateChainedStats(current).also { nextList ->
+                _entries.value = nextList
+                _stats.value = FuelEconomyCalculator.computeStats(nextList)
+            }
+        }
         saveEntries(recalculated)
         val maintenanceManager = MaintenanceManager.getInstance(context)
         val currentBikeOdo = maintenanceManager.status.value.totalOdometerKm
         val syncedOdo = FuelEconomyCalculator.computeSyncedOdometerAfterUpdate(
             currentBikeOdoKm = currentBikeOdo,
-            oldEntryOdoKm = old.odometerKm,
+            oldEntryOdoKm = oldEntryOdoKm,
             allUpdatedEntries = recalculated
         )
         if (kotlin.math.abs(syncedOdo - currentBikeOdo) >= 0.05) {
             maintenanceManager.setOdometer(syncedOdo)
         }
-        return recalculated.firstOrNull { it.id == id } ?: updated
+        return recalculated.firstOrNull { it.id == id } ?: updatedEntry
     }
 
     fun deleteFuelEntry(id: String): Boolean {
-        val current = _entries.value.toMutableList()
-        val removed = current.removeAll { it.id == id }
-        if (removed) {
-            val recalculated = FuelEconomyCalculator.recalculateChainedStats(current)
-            _entries.value = recalculated
-            _stats.value = FuelEconomyCalculator.computeStats(recalculated)
-            saveEntries(recalculated)
+        val recalculated = synchronized(stateLock) {
+            val current = _entries.value.toMutableList()
+            if (!current.removeAll { it.id == id }) return false
+            FuelEconomyCalculator.recalculateChainedStats(current).also { updated ->
+                _entries.value = updated
+                _stats.value = FuelEconomyCalculator.computeStats(updated)
+            }
         }
-        return removed
+        saveEntries(recalculated)
+        return true
     }
 
     /**
@@ -143,21 +238,23 @@ class FuelLogManager private constructor(private val context: Context) {
      * preventing duplicates by ID and recalculating mileage stats.
      */
     fun importFuelEntries(importedList: List<FuelEntry>): Int {
-        val current = _entries.value.toMutableList()
-        val existingIds = current.map { it.id }.toSet()
         var addedCount = 0
-        for (item in importedList) {
-            if (item.id !in existingIds) {
-                current.add(item)
-                addedCount++
+        val recalculated = synchronized(stateLock) {
+            val current = _entries.value.toMutableList()
+            val existingIds = current.mapTo(HashSet()) { it.id }
+            for (item in importedList) {
+                if (existingIds.add(item.id)) {
+                    current.add(item)
+                    addedCount++
+                }
+            }
+            if (addedCount <= 0) return 0
+            FuelEconomyCalculator.recalculateChainedStats(current).also { updated ->
+                _entries.value = updated
+                _stats.value = FuelEconomyCalculator.computeStats(updated)
             }
         }
-        if (addedCount > 0) {
-            val recalculated = FuelEconomyCalculator.recalculateChainedStats(current)
-            _entries.value = recalculated
-            _stats.value = FuelEconomyCalculator.computeStats(recalculated)
-            saveEntries(recalculated)
-        }
+        saveEntries(recalculated)
         return addedCount
     }
 
@@ -171,6 +268,9 @@ class FuelLogManager private constructor(private val context: Context) {
                 put("liters", e.liters)
                 put("totalCostInr", e.totalCostInr)
                 put("isFullTank", e.isFullTank)
+                put("fillType", e.effectiveFillType().name)
+                if (e.pricePerLiter > 0.0) put("pricePerLiter", e.pricePerLiter)
+                if (e.tankBarsAfter != null) put("tankBarsAfter", e.tankBarsAfter)
                 if (e.calculatedKmpl != null) put("calculatedKmpl", e.calculatedKmpl)
             }
             array.put(obj)
@@ -197,7 +297,24 @@ class FuelLogManager private constructor(private val context: Context) {
                         } else {
                             null
                         },
-                        isFullTank = obj.optBoolean("isFullTank", true)
+                        isFullTank = obj.optBoolean("isFullTank", true).let { rawFull ->
+                            val ft = FuelFillType.fromRaw(obj.optString("fillType", ""), rawFull)
+                            ft == FuelFillType.FULL_TANK
+                        },
+                        pricePerLiter = if (obj.has("pricePerLiter") && !obj.isNull("pricePerLiter")) {
+                            obj.optDouble("pricePerLiter", 0.0)
+                        } else {
+                            0.0
+                        },
+                        fillType = FuelFillType.fromRaw(
+                            obj.optString("fillType", ""),
+                            obj.optBoolean("isFullTank", true)
+                        ),
+                        tankBarsAfter = if (obj.has("tankBarsAfter") && !obj.isNull("tankBarsAfter")) {
+                            obj.optInt("tankBarsAfter")
+                        } else {
+                            null
+                        }
                     )
                 )
             }
