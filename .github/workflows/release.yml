@@ -66,6 +66,77 @@ jobs:
             echo "::warning::RELEASE_KEYSTORE_BASE64 not set; release build will use the repository fallback keystore (app/keystore/pulsarnav-release.jks). Configure signing secrets and vars.REQUIRE_PRIVATE_SIGNING=true for private distribution."
           fi
 
+      - name: Resolve Release Version
+        id: version
+        run: |
+          BASE_VERSION_NAME="$(sed -nE 's/.*ciVersionName[[:space:]]*\?:[[:space:]]*"([^"]+)".*/\1/p' app/build.gradle.kts | head -n1)"
+          if [ -z "$BASE_VERSION_NAME" ]; then
+            BASE_VERSION_NAME="$(sed -nE 's/.*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' app/build.gradle.kts | head -n1)"
+          fi
+          BASE_VERSION_CODE="$(sed -nE 's/.*ciVersionCode[[:space:]]*\?:[[:space:]]*([0-9]+).*/\1/p' app/build.gradle.kts | head -n1)"
+          if [ -z "$BASE_VERSION_CODE" ]; then
+            BASE_VERSION_CODE="$(sed -nE 's/.*versionCode[[:space:]]*=[[:space:]]*([0-9]+).*/\1/p' app/build.gradle.kts | head -n1)"
+          fi
+          SHORT_SHA="${GITHUB_SHA::7}"
+
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            RELEASE_TAG="${GITHUB_REF_NAME}"
+            IS_PRERELEASE="false"
+            PUBLISH_RELEASE="true"
+            RELEASE_TITLE="PulsarNav ${RELEASE_TAG}"
+            ASSET_BASE="PulsarNav-${RELEASE_TAG//\//-}"
+            if [[ "$RELEASE_TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+              echo "RELEASE_VERSION_NAME=${BASH_REMATCH[1]}" >> "$GITHUB_ENV"
+            fi
+          elif [[ "$GITHUB_REF" == "refs/heads/master" ]]; then
+            PUBLISH_RELEASE="true"
+            IS_PRERELEASE="false"
+            if [[ -n "$BASE_VERSION_NAME" ]] && ! git rev-parse -q --verify "refs/tags/v${BASE_VERSION_NAME}" >/dev/null 2>&1; then
+              NEXT_VERSION="$BASE_VERSION_NAME"
+              NEXT_CODE="$BASE_VERSION_CODE"
+            else
+              LATEST_SEMVER_TAG="$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' | sort -V | tail -n1)"
+              LATEST_SEMVER="${LATEST_SEMVER_TAG#v}"
+              HIGHEST="$BASE_VERSION_NAME"
+              if [[ -n "$LATEST_SEMVER" ]] && [[ "$(printf '%s\n%s\n' "$BASE_VERSION_NAME" "$LATEST_SEMVER" | sort -V | tail -n1)" == "$LATEST_SEMVER" ]]; then
+                HIGHEST="$LATEST_SEMVER"
+              fi
+              IFS='.' read -r MAJ MIN PAT <<< "$HIGHEST"
+              NEXT_PAT=$(( ${PAT:-0} + 1 ))
+              NEXT_VERSION="${MAJ}.${MIN}.${NEXT_PAT}"
+              while git rev-parse -q --verify "refs/tags/v${NEXT_VERSION}" >/dev/null 2>&1; do
+                NEXT_PAT=$((NEXT_PAT + 1))
+                NEXT_VERSION="${MAJ}.${MIN}.${NEXT_PAT}"
+              done
+              BASE_PAT="${BASE_VERSION_NAME##*.}"
+              DELTA=$((NEXT_PAT - BASE_PAT))
+              if [ "$DELTA" -lt 1 ]; then
+                DELTA=1
+              fi
+              NEXT_CODE=$((BASE_VERSION_CODE + DELTA))
+              echo "RELEASE_VERSION_NAME=${NEXT_VERSION}" >> "$GITHUB_ENV"
+              echo "RELEASE_VERSION_CODE=${NEXT_CODE}" >> "$GITHUB_ENV"
+            fi
+            RELEASE_TAG="v${NEXT_VERSION}"
+            RELEASE_TITLE="PulsarNav v${NEXT_VERSION}"
+            ASSET_BASE="PulsarNav-v${NEXT_VERSION}"
+          else
+            PUBLISH_RELEASE="false"
+            RELEASE_TAG=""
+            IS_PRERELEASE="true"
+            RELEASE_TITLE=""
+            REF_CLEAN="${GITHUB_REF_NAME:-dev}"
+            ASSET_BASE="PulsarNav-${REF_CLEAN//\//-}"
+          fi
+
+          {
+            echo "publish_release=${PUBLISH_RELEASE}"
+            echo "release_tag=${RELEASE_TAG}"
+            echo "is_prerelease=${IS_PRERELEASE}"
+            echo "release_title=${RELEASE_TITLE}"
+            echo "asset_base=${ASSET_BASE}"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Test, Lint & Build Release APK
         env:
           REQUIRE_PRIVATE_RELEASE_SIGNING: ${{ vars.REQUIRE_PRIVATE_SIGNING }}
@@ -81,63 +152,22 @@ jobs:
       - name: Prepare APK Asset
         id: prep
         run: |
-          VERSION_NAME="$(sed -nE 's/.*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' app/build.gradle.kts | head -n1)"
-          SHORT_SHA="${GITHUB_SHA::7}"
+          ASSET_BASE="${{ steps.version.outputs.asset_base }}"
           mkdir -p release-artifacts
-
-          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            RELEASE_TAG="${GITHUB_REF_NAME}"
-            IS_PRERELEASE="false"
-            PUBLISH_RELEASE="true"
-            RELEASE_TITLE="PulsarNav ${RELEASE_TAG}"
-            ASSET_BASE="PulsarNav-${RELEASE_TAG//\//-}"
-          elif [[ "$GITHUB_REF" == "refs/heads/master" ]]; then
-            PUBLISH_RELEASE="true"
-            if [[ -n "$VERSION_NAME" ]] && ! git rev-parse -q --verify "refs/tags/v${VERSION_NAME}" >/dev/null; then
-              RELEASE_TAG="v${VERSION_NAME}"
-              IS_PRERELEASE="false"
-              RELEASE_TITLE="PulsarNav v${VERSION_NAME}"
-              ASSET_BASE="PulsarNav-v${VERSION_NAME}"
-            else
-              git config user.name "github-actions[bot]"
-              git config user.email "github-actions[bot]@users.noreply.github.com"
-              git tag -f master-latest "$GITHUB_SHA"
-              git push -f origin master-latest
-              RELEASE_TAG="master-latest"
-              IS_PRERELEASE="true"
-              RELEASE_TITLE="PulsarNav Master Build (${SHORT_SHA})"
-              ASSET_BASE="PulsarNav-master-latest"
-            fi
-          else
-            PUBLISH_RELEASE="false"
-            RELEASE_TAG=""
-            IS_PRERELEASE="true"
-            RELEASE_TITLE=""
-            REF_CLEAN="${GITHUB_REF_NAME:-dev}"
-            ASSET_BASE="PulsarNav-${REF_CLEAN//\//-}"
-          fi
-
           cp app/build/outputs/apk/release/app-release.apk "release-artifacts/${ASSET_BASE}.apk"
           (cd release-artifacts && sha256sum "${ASSET_BASE}.apk" > "${ASSET_BASE}.apk.sha256")
 
-          {
-            echo "publish_release=${PUBLISH_RELEASE}"
-            echo "release_tag=${RELEASE_TAG}"
-            echo "is_prerelease=${IS_PRERELEASE}"
-            echo "release_title=${RELEASE_TITLE}"
-          } >> "$GITHUB_OUTPUT"
-
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v3
-        if: steps.prep.outputs.publish_release == 'true'
+        if: steps.version.outputs.publish_release == 'true'
         with:
-          tag_name: ${{ steps.prep.outputs.release_tag }}
-          name: ${{ steps.prep.outputs.release_title }}
+          tag_name: ${{ steps.version.outputs.release_tag }}
+          name: ${{ steps.version.outputs.release_title }}
           files: release-artifacts/*
           generate_release_notes: true
           draft: false
-          prerelease: ${{ steps.prep.outputs.is_prerelease == 'true' }}
-          make_latest: ${{ steps.prep.outputs.is_prerelease != 'true' && 'true' || 'false' }}
+          prerelease: ${{ steps.version.outputs.is_prerelease == 'true' }}
+          make_latest: ${{ steps.version.outputs.is_prerelease != 'true' && 'true' || 'false' }}
 
       - name: Upload Artifact (Workflow Run)
         uses: actions/upload-artifact@v7
