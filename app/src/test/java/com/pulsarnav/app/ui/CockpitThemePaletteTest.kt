@@ -61,4 +61,31 @@ class CockpitThemePaletteTest {
         assertTrue(CockpitThemePalette.shouldUseDarkForegroundOnPrimary(245, 196, 0))
         assertTrue(CockpitThemePalette.shouldUseDarkForegroundOnPrimary(16, 185, 129))
     }
+
+    @Test
+    fun darkCockpitThemes_useTrueOledBlackCanvasWithAccessibleAccents() {
+        val pureBlack = 0xFF000000.toInt()
+        val keys = listOf(
+            com.pulsarnav.app.data.AppSettings.THEME_WINE_RED,
+            com.pulsarnav.app.data.AppSettings.THEME_AMOLED,
+            com.pulsarnav.app.data.AppSettings.THEME_STEALTH,
+            com.pulsarnav.app.data.AppSettings.THEME_AMBER,
+            com.pulsarnav.app.data.AppSettings.THEME_MINT,
+            com.pulsarnav.app.data.AppSettings.THEME_BLUE,
+            com.pulsarnav.app.data.AppSettings.THEME_CUSTOM
+        )
+        for (key in keys) {
+            val theme = CockpitThemePalette.getThemeDefinition(key, isLight = false)
+            assertEquals("Expected true #000000 OLED background for $key", pureBlack, theme.backgroundColor)
+            assertEquals("Expected true #000000 OLED surface for $key", pureBlack, theme.surfaceColor)
+            val cardR = (theme.cardColor shr 16) and 0xFF
+            val cardG = (theme.cardColor shr 8) and 0xFF
+            val cardB = theme.cardColor and 0xFF
+            val accR = (theme.accentColor shr 16) and 0xFF
+            val accG = (theme.accentColor shr 8) and 0xFF
+            val accB = theme.accentColor and 0xFF
+            val contrast = CockpitThemePalette.contrastRatioRgb(accR, accG, accB, cardR, cardG, cardB)
+            assertTrue("Expected >= 4.5 WCAG AA accent contrast on OLED card for $key, got $contrast", contrast >= 4.5)
+        }
+    }
 }

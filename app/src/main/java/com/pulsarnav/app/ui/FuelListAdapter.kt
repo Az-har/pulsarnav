@@ -8,6 +8,7 @@ import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import com.pulsarnav.app.databinding.ItemFuelBinding
 import com.pulsarnav.app.maintenance.FuelEntry
+import com.pulsarnav.app.maintenance.FuelFillType
 import java.util.Locale
 
 class FuelListAdapter(
@@ -45,19 +46,32 @@ class FuelListAdapter(
             }
             binding.tvFuelDate.text = entry.formattedDate
             binding.tvFuelDate.setTextColor(theme.textPrimaryColor)
+            val fill = entry.effectiveFillType()
+            binding.tvFuelFillTag.text = "• ${fill.displayLabel}"
+            binding.tvFuelFillTag.setTextColor(
+                if (fill == FuelFillType.PARTIAL) theme.textTertiaryColor else theme.accentColor
+            )
+            val effRate = entry.effectivePricePerLiter()
+            val rateSuffix = if (effRate > 0.0) {
+                String.format(Locale.US, " @ %s%.1f/L", currencySymbol, effRate)
+            } else {
+                ""
+            }
             binding.tvFuelOdo.text = String.format(
                 Locale.US,
-                "Odo: %.1f km • %.1f L",
+                "Odo: %.1f km • %.2f L%s",
                 entry.odometerKm,
-                entry.liters
+                entry.liters,
+                rateSuffix
             )
-            binding.tvFuelOdo.setTextColor(theme.textTertiaryColor)
+            binding.tvFuelOdo.setTextColor(theme.textSecondaryColor)
             binding.tvFuelCost.text = String.format(Locale.US, "%s%.0f", currencySymbol, entry.totalCostInr)
             binding.tvFuelCost.setTextColor(theme.accentColor)
 
             val kmpl = entry.calculatedKmpl
             if (kmpl != null) {
-                binding.tvFuelMileage.text = String.format(Locale.US, "%.1f km/l", kmpl)
+                val prefix = if (fill == FuelFillType.PARTIAL) "~" else ""
+                binding.tvFuelMileage.text = String.format(Locale.US, "%s%.1f km/l", prefix, kmpl)
                 binding.tvFuelMileage.visibility = View.VISIBLE
             } else {
                 binding.tvFuelMileage.visibility = View.GONE

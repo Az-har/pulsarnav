@@ -13,6 +13,7 @@ import com.google.zxing.MultiFormatWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import com.pulsarnav.app.location.ParkingManager
 import com.pulsarnav.app.maintenance.FuelEntry
+import com.pulsarnav.app.maintenance.FuelFillType
 import com.pulsarnav.app.maintenance.FuelLogManager
 import com.pulsarnav.app.maintenance.MaintenanceManager
 import com.pulsarnav.app.maintenance.MaintenanceMath
@@ -180,6 +181,9 @@ class DataVaultManager private constructor(private val context: Context) {
                 put("liters", f.liters)
                 put("totalCostInr", f.totalCostInr)
                 put("isFullTank", f.isFullTank)
+                put("fillType", f.effectiveFillType().name)
+                if (f.pricePerLiter > 0.0) put("pricePerLiter", f.pricePerLiter)
+                if (f.tankBarsAfter != null) put("tankBarsAfter", f.tankBarsAfter)
                 if (f.calculatedKmpl != null) put("calculatedKmpl", f.calculatedKmpl)
             }
             fuelArray.put(fObj)
@@ -391,7 +395,16 @@ class DataVaultManager private constructor(private val context: Context) {
                             liters = o.optDouble("liters", 0.0),
                             totalCostInr = o.optDouble("totalCostInr", 0.0),
                             calculatedKmpl = if (o.has("calculatedKmpl") && !o.isNull("calculatedKmpl")) o.optDouble("calculatedKmpl") else null,
-                            isFullTank = o.optBoolean("isFullTank", true)
+                            isFullTank = FuelFillType.fromRaw(
+                                o.optString("fillType", ""),
+                                o.optBoolean("isFullTank", true)
+                            ) == FuelFillType.FULL_TANK,
+                            pricePerLiter = if (o.has("pricePerLiter") && !o.isNull("pricePerLiter")) o.optDouble("pricePerLiter", 0.0) else 0.0,
+                            fillType = FuelFillType.fromRaw(
+                                o.optString("fillType", ""),
+                                o.optBoolean("isFullTank", true)
+                            ),
+                            tankBarsAfter = if (o.has("tankBarsAfter") && !o.isNull("tankBarsAfter")) o.optInt("tankBarsAfter") else null
                         )
                     )
                 }
